@@ -1,0 +1,19 @@
+{
+ "test_day": "16 Oct 2026 (held out from our model)",
+ "asked": 129,
+ "answered": 95,
+ "timed_out": 30,
+ "same_route_answers": 77,
+ "median_real_min": 21.6,
+ "ours": {
+  "median_abs_min": 2.4,
+  "within_5_min": 0.675,
+  "ratio": 0.97
+ },
+ "eta_api": {
+  "median_abs_min": 4.3,
+  "within_5_min": 0.571,
+  "ratio": 0.81
+ },
+ "ours_closer_share": 0.714
+}

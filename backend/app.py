@@ -23,6 +23,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .eta import EtaCalc
 from .live import Live
 from .travel import Travel
 
@@ -44,6 +45,7 @@ SCHED = {k: (np.array(v["dep"], float), np.array(v["off"], float))
          for k, v in (json.loads(_sp.read_text()) if _sp.exists() else {}).items()}
 _lp = ROOT / "data" / "live_routes.json"
 LIVE = Live(ROOT, json.loads(_lp.read_text()) if _lp.exists() else {})
+ETA = EtaCalc(ROOT)         # Transport Stack ETA Calculator: a second opinion on ride times
 WALK_MIN = 3              # walking between buses at a change
 DEFAULT_WAIT = 8          # routes with no timetable: a typical wait
 
@@ -382,7 +384,7 @@ def chrome_devtools_probe():
 def config():
     """Settings the browser needs. The basemap key travels in tile URLs, so it is public by design;
     restrict it to your site's address in the CARTO dashboard."""
-    return dict(carto_key=_carto_key(), live=LIVE.on)
+    return dict(carto_key=_carto_key(), live=LIVE.on, eta=ETA.on)
 
 
 @app.get("/api/meta")
@@ -501,6 +503,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
             leg["shape"] = TRAVEL.shape(rid, i, j)        # for the map
         if live_now:
             o["live"] = lives[o["_key"]]                # None: no bus seen coming yet
+        o["leg_keys"] = ";".join(f"{rid},{i},{j}" for rid, i, j in o["_key"])
         o.pop("_key", None)
         o.pop("score", None)
     return dict(origin=STOPS[a]["name"], destination=STOPS[b]["name"], depart=fmt(minute), day=day,
@@ -509,6 +512,41 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
                 note="Crowding from October 2026 e-tickets. Ride times from how long buses really took between "
                      "stops (GPS, October 2026); waits from the live bus feed when it shows the next bus, otherwise "
                      "the DTC timetable.")
+
+
+@app.get("/api/eta_check")
+def eta_check(legs: str = Query(..., max_length=400), time: str | None = None, day: str | None = None):
+    """A second opinion on one trip's ride times from the Transport Stack ETA Calculator.
+    legs: "rid,i,j;rid,i,j" as in a plan option. Returns the service's ride minutes for each leg on the
+    same route (None where it chose another route), next to ours."""
+    if not ETA.on:
+        return dict(available=False)
+    d = DAY.get(day or default_day(), 0)
+    minute = parse_time(time)
+    if is_now(minute, d):
+        _n = datetime.now(IST)
+        minute = _n.hour * 60 + _n.minute
+    out, t = [], float(minute)
+    for part in legs.split(";")[:3]:
+        try:
+            rid, i, j = part.split(",")
+            i, j = int(i), int(j)
+        except ValueError:
+            raise HTTPException(400, "legs must look like 978UP,35,47")
+        if rid not in ROUTES or not (0 <= i < j < len(ROUTES[rid]["stops"])):
+            raise HTTPException(404, "Unknown leg")
+        ours = ride(rid, i, j, t, d)["minutes"]
+        a, b = TRAVEL.point(rid, i), TRAVEL.point(rid, j)
+        theirs = ETA.leg(rid, a, b, int(t)) if a and b else None
+        if theirs is None:
+            return dict(available=False)
+        out.append(dict(route=route_label(rid)["number"], ours=round(ours), theirs=theirs["minutes"],
+                        theirs_every=theirs["every"], other_routes=theirs["routes"][:4]))
+        t += ours + WALK_MIN
+    matched = [x for x in out if x["theirs"] is not None]
+    return dict(available=True, legs=out, all_matched=len(matched) == len(out),
+                theirs_total=sum(x["theirs"] for x in matched) if matched else None,
+                ours_total=sum(x["ours"] for x in out))
 
 
 @app.get("/api/route/{rid}")
@@ -667,6 +705,8 @@ def validation():
                          tickets_share=round(sum(ROUTES[k]["tickets"] for k in SCHED if k in ROUTES) / tot, 4))
     st = ROOT / "data" / "stability.json"
     v["stability"] = json.loads(st.read_text()) if st.exists() else None
+    ec = ROOT / "data" / "eta_check.json"
+    v["eta_check"] = json.loads(ec.read_text()) if ec.exists() else None
     rc = ROOT / "data" / "runtimes_check.json"
     v["runtimes"] = json.loads(rc.read_text()) if rc.exists() else None
     if v["runtimes"]:

@@ -72,6 +72,19 @@ By ride length, typical error went from 2.1 to 1.1 min (3–15 min rides), 3.1 t
 twice or less than half the prediction under either method: buses that halt mid-route or hit a
 jam no average can see.
 
+**Against the Transport Stack ETA Calculator.** We asked the ETA Calculator (journey-planner
+API) for 129 of the same held-out rides from 16 October, at the same time of day. 30 requests ran
+past the service's own 20-second limit; on the 77 rides where it answered with the same route:
+
+| | Typical error | Within 5 min | Bias |
+|---|---:|---:|---:|
+| Seat Signal (stop-to-stop times from real trips) | **2.4 min** | **68%** | 3% fast |
+| ETA Calculator | 4.3 min | 57% | 19% fast |
+
+Seat Signal was closer on 71% of rides. The service was asked about a weekday in November, not 16
+October itself, so some difference comes from the day. The app shows its figure on each trip card
+as a second opinion, next to ours.
+
 A stretch no bus was seen on falls back to the earlier method: the stretch's length from the
 GTFS, at the speed GPS-tracked buses moved through that ~1 km grid cell in that half hour,
 scaled down by 8% because that method ran slow.

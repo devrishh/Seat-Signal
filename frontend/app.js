@@ -760,6 +760,7 @@ function renderPlan(p, from, to) {
         : "No bus seen coming yet"}</b></div>` : ""}
       <div class="kv"><span>Bus at ${esc(o.legs[0].board)}</span><b class="tnum">${o.legs[0].wait_source === "live" ? "" : "about "}${clock(toMin(o.legs[0].depart))}<small class="kv-sub">${o.legs[0].wait_source === "live" ? "from the live feed" : `${o.legs[0].wait ? `in about ${plural(o.legs[0].wait, "minute")}, ` : ""}from the timetable`}</small></b></div>
       <div class="kv"><span>How often it comes</span><b>${every(o.legs[0]).replace(/^a bus/, "A bus").replace(/^few/, "Few").replace(/^timetable/, "Timetable")}</b></div>
+      ${o.leg_keys ? `<div class="kv eta-kv" data-legs="${esc(o.leg_keys)}" hidden><span>Transport Stack ETA</span><b class="tnum"><small class="kv-sub">checking…</small></b></div>` : ""}
       <div class="kv"><span>You reach ${esc(p.destination)}</span><b class="tnum">about ${clock(toMin(o.arrive))}</b></div>
       ${o.fare != null ? `<div class="kv"><span>Fare per person, e-ticket${o.legs.length > 1 ? `<br><small class="t-caption">one ticket per bus: ${o.legs.map((l) => rupees(l.fare)).join(" + ")}</small>` : ""}<br><small class="t-caption">Free for women with a Pink pass</small></span><b class="tnum">${rupees(o.fare)}</b></div>` : ""}
       ${o.km != null ? `<div class="kv"><span>Distance by bus</span><b class="tnum">${o.km} km</b></div>` : ""}
@@ -798,7 +799,28 @@ function renderPlan(p, from, to) {
     $(".show-map", card).onclick = (e) => { e.stopPropagation(); showTripOnMap(p.options[i], i); $("#plan-map").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
   });
   showTripOnMap(p.options[0], 0);
+  etaChecks(res);
   const rec = $("#plan-recent"); if (rec) rec.innerHTML = recentHTML();
+}
+
+/* A second opinion from the Transport Stack ETA Calculator on the first few trips' ride times.
+   Asked after the cards are on screen, so a slow answer never holds up the plan; no answer, no row. */
+async function etaChecks(res) {
+  const cfg = await mapConfig();
+  if (!cfg.eta) return;
+  const rows = $$(".eta-kv", res).slice(0, 3);
+  rows.forEach((r) => (r.hidden = false));
+  await Promise.all(rows.map(async (row) => {
+    try {
+      const e = await api(`/api/eta_check?legs=${enc(row.dataset.legs)}&${planQ()}`);
+      if (!e.available || e.theirs_total == null) { row.remove(); return; }
+      const b = $("b", row);
+      const diff = e.theirs_total - e.ours_total;
+      b.innerHTML = e.all_matched
+        ? `${plural(e.theirs_total, "minute")} riding<small class="kv-sub">${Math.abs(diff) <= 2 ? "agrees with" : diff > 0 ? `${diff} min longer than` : `${-diff} min shorter than`} our ${e.ours_total} min from real bus trips</small>`
+        : `${plural(e.theirs_total, "minute")} on ${esc(e.legs.filter((x) => x.theirs != null).map((x) => routeName(x.route)).join(" and "))}<small class="kv-sub">it plans the other part on a different route</small>`;
+    } catch { row.remove(); }
+  }));
 }
 
 /* ---------- best time ---------- */
@@ -1058,6 +1080,8 @@ async function pageAbout() {
           <div class="kv"><span>Ride times checked against ${inr(v.runtimes.new.n)} real rides on 16 October (a day left out of the model), typical error</span><b class="tnum">${v.runtimes.new.median_abs_min} min</b></div>
           <div class="kv"><span>Rides within 5 minutes of what the bus really took</span><b class="tnum">${pct(v.runtimes.new.within_5_min)}</b></div>
           <div class="kv"><span>The earlier speed-map method, same rides: typical error, within 5 minutes</span><b class="tnum">${v.runtimes.old.median_abs_min} min, ${pct(v.runtimes.old.within_5_min)}</b></div>` : ""}
+          ${v.eta_check ? `<div class="kv"><span>Transport Stack ETA Calculator on ${v.eta_check.same_route_answers} of the same real rides: typical error, within 5 minutes</span><b class="tnum">${v.eta_check.eta_api.median_abs_min} min, ${pct(v.eta_check.eta_api.within_5_min)}</b></div>
+          <div class="kv"><span>Seat Signal on those rides: typical error, within 5 minutes, closer of the two</span><b class="tnum">${v.eta_check.ours.median_abs_min} min, ${pct(v.eta_check.ours.within_5_min)}, ${pct(v.eta_check.ours_closer_share)} of rides</b></div>` : ""}
           ${sp.holdout ? `<div class="kv"><span>Speeds on ${date(sp.holdout.test_day.replace(/_/g, "-"))} predicted from earlier days, typical error</span><b class="tnum">${sp.holdout.median_abs_pct_error}%</b></div>` : ""}</div>
       </div><div>
         <div class="section-title"><h2 class="t-heading">Bus speed through the day</h2></div>
@@ -1080,6 +1104,7 @@ async function pageAbout() {
         <li><b>Weekdays, Saturdays, and Sundays or holidays are kept apart.</b> Holidays are spotted as weekdays with much lower demand.</li>
         <li><b>A crowd index from 0 to 100.</b> It's calibrated across the whole network, so busy corridors and quiet hours both read clearly.</li>
         <li><b>Ride times from real bus trips.</b> Every GPS-tracked bus trip on 14, 15, 16 and 18 October was followed along its route: when it reached and left each stop. Each stretch between two stops is timed by how long buses really took there at that hour, stops at signals and bus stops included. A stretch no bus was seen on falls back to the route's length and the area's measured bus speed.</li>
+        <li><b>A second opinion on every trip.</b> Each trip card also asks the Transport Stack ETA Calculator for the same ride and shows its time next to ours. On real October rides it ran about a fifth faster than the buses did, so we keep our own times as the main answer and show its figure for comparison.</li>
         <li><b>Nearby stops count as one place.</b> The same spot often has several names in the data ("Tilangpur Kotla" and "Tilang Pur Kotla"), and the stop across the road is another. Trips can start, end or change buses at any stop within a short walk, with the walk added to the time.</li>
         <li><b>Waiting from the live feed, else the timetable.</b> When the live bus feed shows the next bus coming, the wait is that bus's real arrival. Otherwise: the DTC timetable lists every scheduled departure. Shifted to each stop by its scheduled running time, it gives how often a bus comes there at that hour and the average wait for someone who turns up then. That wait is part of every trip time, and a change of bus adds a 3-minute walk plus the wait for the next bus.</li>
         <li><b>Fares from what riders paid.</b> For each route, the fare for riding a given number of stops is the price most October e-tickets paid for that ride. Fares come in fixed steps (the DTC fare less the 10% e-ticket discount), and a longer ride never costs less. A trip with a change of bus needs one ticket per bus.</li>
