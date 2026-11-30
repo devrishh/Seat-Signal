@@ -28,6 +28,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const inr = (n) => Number(n).toLocaleString("en-IN");
 const rupees = (n) => `₹${Number(n) % 1 ? Number(n).toFixed(2) : Number(n)}`;
 const every = (l) => l.every ? `a bus every ${plural(l.every, "minute")}` : l.wait_source === "timetable" ? "few buses at this time" : "timetable not known";
+/* A live bus's pace against usual: worth saying only when it's a few minutes off. */
+const paceText = (behind) => behind == null || Math.abs(behind) < 4 ? "" : behind > 0 ? `running about ${behind} min slower than usual` : `running about ${-behind} min faster than usual`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const q = () => `time=${hhmm(state.minute)}&day=${state.day}`;
 /* A trip can be planned for its own day and time (in its link: #/plan?...&time=09:00&day=weekday).
@@ -717,7 +719,7 @@ async function runPlan(from, to) {
 
 /* Stops with the stretch to the next stop coloured by how full the bus usually is there.
    Where the level changes, the stop says so ("busy from here"). */
-function stopsList(names, profile, keys, id) {
+function stopsList(names, profile, keys, id, skip = []) {
   const band = { Comfortable: [0, 35], Moderate: [35, 60], Busy: [60, 80], Packed: [80, 100] };
   return `<div class="stops"${id ? ` id="${id}"` : ""}>${names.map((s, i) => {
     const v = profile[i], lv = v != null ? level(v) : null;
@@ -726,7 +728,8 @@ function stopsList(names, profile, keys, id) {
     const [lo, hi] = lv ? band[lv] : [0, 1], shade = lv ? (0.55 + 0.45 * Math.min(1, (v - lo) / (hi - lo))).toFixed(2) : 1;
     const tag = changed ? `<span class="st-lvl" style="color:${css(FILL[lv])}">${lv.toLowerCase()} from here</span>` : "";
     const tagName = keys ? "a" : "div", href = keys ? ` href="#/stop/${enc(keys[i])}"` : "";
-    return `<${tagName}${href} class="st ${i === 0 || i === names.length - 1 ? "end" : ""}" style="${lv ? `--seg:${fillOf(v)};--seg-o:${shade}` : ""}" ${lv ? `title="To the next stop: ${lv.toLowerCase()} (${Math.round(v)} of 100)"` : ""}><span>${esc(s)}</span>${tag}</${tagName}>`;
+    const off = skip.includes(i) ? `<span class="st-skip-note">listed here, but buses stop there later in the trip</span>` : "";
+    return `<${tagName}${href} class="st ${i === 0 || i === names.length - 1 ? "end" : ""}${off ? " st-skip" : ""}" style="${lv ? `--seg:${fillOf(v)};--seg-o:${shade}` : ""}" ${lv ? `title="To the next stop: ${lv.toLowerCase()} (${Math.round(v)} of 100)"` : ""}><span>${esc(s)}</span>${tag}${off}</${tagName}>`;
   }).join("")}</div>`;
 }
 const stopsKey = () => `<div class="stops-key t-caption">${LEVELS.map((l) => `<span><i style="background:${css(FILL[l])}"></i>${l}</span>`).join("")}</div>`;
@@ -749,7 +752,7 @@ function renderPlan(p, from, to) {
       + o.legs.map((l, n) => `${n ? `<div class="xfer">${IC.walk}${o.legs[n - 1].alight === l.board ? `Change buses at ${esc(l.board)}. Walk about 3 minutes` : `Get off at ${esc(o.legs[n - 1].alight)} and walk to ${esc(l.board)}, about 3 minutes`}, then wait about ${plural(l.wait, "minute")} (${every(l)}).</div>` : ""}
       <div class="leg"><div class="leg-head">${plate(l.route, "sm")}<span><b>${esc(l.board)} to ${esc(l.alight)}</b>
       <small>${n ? "" : `${waitText(l)}, then `}${clock(toMin(l.depart))} to ${clock(toMin(l.arrive))} · ${plural(l.stops, "stop")}${l.fare != null ? ` · ${rupees(l.fare)}` : ""} · ${l.level.toLowerCase()}, seat chance ${l.seat_chance}%</small></span></div>
-      ${stopsList(l.stop_names, l.profile)}</div>`).join("")
+      ${stopsList(l.stop_names, l.profile, null, null, l.misplaced || [])}</div>`).join("")
       + (o.walk_end ? `<div class="xfer">${IC.walk}Walk about ${plural(o.walk_end, "minute")} (${o.walk_end_m} m) to ${esc(p.destination)}.</div>` : "") + stopsKey();
     return `<article class="card opt ${o.tags.includes("Best overall") ? "best" : ""} ${i === 0 ? "open" : ""}">
       ${tags ? `<div class="opt-tags">${tags}</div>` : ""}
@@ -757,9 +760,11 @@ function renderPlan(p, from, to) {
       ${seatMeter(o)}
       ${o.live !== undefined ? `<div class="kv live-kv"><span><i class="live-dot"></i>Live</span><b>${o.live
         ? (o.live.stops_away ? `Next ${esc(routeName(o.legs[0].route.number))} is ${plural(o.live.stops_away, "stop")} away, due in about ${plural(o.live.eta, "minute")}` : `A ${esc(routeName(o.legs[0].route.number))} is at the stop now`)
+          + (paceText(o.live.behind) ? `<small class="kv-sub">This bus is ${paceText(o.live.behind)}</small>` : "")
         : "No bus seen coming yet"}</b></div>` : ""}
       <div class="kv"><span>Bus at ${esc(o.legs[0].board)}</span><b class="tnum">${o.legs[0].wait_source === "live" ? "" : "about "}${clock(toMin(o.legs[0].depart))}<small class="kv-sub">${o.legs[0].wait_source === "live" ? "from the live feed" : `${o.legs[0].wait ? `in about ${plural(o.legs[0].wait, "minute")}, ` : ""}from the timetable`}</small></b></div>
       <div class="kv"><span>How often it comes</span><b>${every(o.legs[0]).replace(/^a bus/, "A bus").replace(/^few/, "Few").replace(/^timetable/, "Timetable")}</b></div>
+      ${o.ride_range ? `<div class="kv"><span>Time on the bus</span><b class="tnum">${o.ride_range[0] === o.ride_range[1] ? `about ${plural(o.ride_range[0], "minute")}` : `usually ${o.ride_range[0]}–${o.ride_range[1]} min`}<small class="kv-sub">9 in 10 rides under ${o.ride_range[2]} min, from real bus trips</small></b></div>` : ""}
       ${o.leg_keys ? `<div class="kv eta-kv" data-legs="${esc(o.leg_keys)}" hidden><span>Transport Stack ETA</span><b class="tnum"><small class="kv-sub">checking…</small></b></div>` : ""}
       <div class="kv"><span>You reach ${esc(p.destination)}</span><b class="tnum">about ${clock(toMin(o.arrive))}</b></div>
       ${o.fare != null ? `<div class="kv"><span>Fare per person, e-ticket${o.legs.length > 1 ? `<br><small class="t-caption">one ticket per bus: ${o.legs.map((l) => rupees(l.fare)).join(" + ")}</small>` : ""}<br><small class="t-caption">Free for women with a Pink pass</small></span><b class="tnum">${rupees(o.fare)}</b></div>` : ""}
@@ -947,7 +952,7 @@ async function pageRoute(id) {
         <div class="map" id="route-map" role="region" aria-label="Map of route ${esc(r.route.number)}"></div>
         <p class="map-read t-small" id="route-map-read" aria-live="polite">${READ_HINT}</p>
         ${mapKey(r.shape.approx ? `<span class="muted">Path approximate: straight between stops</span>` : "")}
-        ${stopsList(r.stops.map((x) => x.name), r.segments, r.stops.map((x) => x.key), "route-stops")}</div></div></div>`;
+        ${stopsList(r.stops.map((x) => x.name), r.segments, r.stops.map((x) => x.key), "route-stops", r.stops.flatMap((x, i) => x.misplaced ? [i] : []))}</div></div></div>`;
     wireHeat();
     const m = makeMap($("#route-map"));
     if (m) {
@@ -957,7 +962,7 @@ async function pageRoute(id) {
       fitControl(m, "Show whole route", () => fitTo(m, lay));
       if (r.live?.length) {                // buses on this route right now, from the live feed
         r.live.forEach((b) => L.marker([b.lat, b.lon], { icon: L.divIcon({ className: "bus-live", iconSize: null, html: IC.bus }), keyboard: false, zIndexOffset: 900 })
-          .bindTooltip(`Bus ${esc(b.plate)}, at ${esc(r.stops[b.at].name)}<br><span class="muted">seen ${b.age < 60 ? `${b.age} s` : `${Math.round(b.age / 60)} min`} ago</span>`, { direction: "top", offset: [0, -12] }).addTo(m));
+          .bindTooltip(`Bus ${esc(b.plate)}, at ${esc(r.stops[b.at].name)}<br><span class="muted">seen ${b.age < 60 ? `${b.age} s` : `${Math.round(b.age / 60)} min`} ago${paceText(b.behind) ? `, ${paceText(b.behind)}` : ""}</span>`, { direction: "top", offset: [0, -12] }).addTo(m));
       }
       // the list and the map point at each other
       $$("#route-stops .st").forEach((el, k) => { el.onmouseenter = el.onfocus = () => ride.highlight(k, true); el.onmouseleave = el.onblur = () => ride.highlight(k, false); });
@@ -966,7 +971,7 @@ async function pageRoute(id) {
       const showAt = (i) => {
         const vals = i == null ? r.segments : r.segments_by_slot[i];
         ride.recolour(vals);
-        list.outerHTML = stopsList(r.stops.map((x) => x.name), vals, r.stops.map((x) => x.key), "route-stops");
+        list.outerHTML = stopsList(r.stops.map((x) => x.name), vals, r.stops.map((x) => x.key), "route-stops", r.stops.flatMap((x, i) => x.misplaced ? [i] : []));
         $$("#route-stops .st").forEach((el, k) => { el.onmouseenter = el.onfocus = () => ride.highlight(k, true); el.onmouseleave = el.onblur = () => ride.highlight(k, false); });
         title.textContent = clock(i == null ? toMin(r.slot) : (i + 10) * 30);
         back.hidden = i == null;
@@ -1031,7 +1036,7 @@ async function pageStop(key) {
 
 /* ---------- about / how we know ---------- */
 async function pageAbout() {
-  view.innerHTML = `<div class="page"><div class="page-head"><div><h1 class="t-title">How we know</h1><p class="t-small muted">The data and checks behind every number in Seat Signal. New here? <a class="link" href="#/" data-tour>Take the tour</a>.</p></div></div><div id="about-body">${loading}</div></div>`;
+  view.innerHTML = `<div class="page"><div class="page-head"><div><h1 class="t-title">How we know</h1><p class="t-small muted">The data and checks behind every number in Seat Signal. New here? <a class="link" href="#/" data-tour>Take the tour</a>. <a class="link" href="#" data-lang lang="hi">हिंदी</a></p></div></div><div id="about-body">${loading}</div></div>`;
   try {
     const v = await api("/api/validation"), m = v.meta, po = v.peak_offpeak, so = v.stop_order, dt = v.daytype_avg_daily_boardings;
     const date = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
@@ -1080,6 +1085,7 @@ async function pageAbout() {
           <div class="kv"><span>Ride times checked against ${inr(v.runtimes.new.n)} real rides on 16 October (a day left out of the model), typical error</span><b class="tnum">${v.runtimes.new.median_abs_min} min</b></div>
           <div class="kv"><span>Rides within 5 minutes of what the bus really took</span><b class="tnum">${pct(v.runtimes.new.within_5_min)}</b></div>
           <div class="kv"><span>The earlier speed-map method, same rides: typical error, within 5 minutes</span><b class="tnum">${v.runtimes.old.median_abs_min} min, ${pct(v.runtimes.old.within_5_min)}</b></div>` : ""}
+          ${v.misplaced_stops && v.misplaced_stops.stops ? `<div class="kv"><span>Stops the timetable lists out of place, found from bus GPS</span><b class="tnum">${v.misplaced_stops.stops} on ${v.misplaced_stops.routes} routes</b></div>` : ""}
           ${v.eta_check ? `<div class="kv"><span>Transport Stack ETA Calculator on ${v.eta_check.same_route_answers} of the same real rides: typical error, within 5 minutes</span><b class="tnum">${v.eta_check.eta_api.median_abs_min} min, ${pct(v.eta_check.eta_api.within_5_min)}</b></div>
           <div class="kv"><span>Seat Signal on those rides: typical error, within 5 minutes, closer of the two</span><b class="tnum">${v.eta_check.ours.median_abs_min} min, ${pct(v.eta_check.ours.within_5_min)}, ${pct(v.eta_check.ours_closer_share)} of rides</b></div>` : ""}
           ${sp.holdout ? `<div class="kv"><span>Speeds on ${date(sp.holdout.test_day.replace(/_/g, "-"))} predicted from earlier days, typical error</span><b class="tnum">${sp.holdout.median_abs_pct_error}%</b></div>` : ""}</div>

@@ -1,0 +1,342 @@
+/* Seat Signal in Hindi.
+   The app writes its interface in English; this layer swaps the words for Hindi as they appear,
+   without touching how pages are built. Exact phrases come from a list; sentences that carry
+   numbers, times or stop names come from patterns, which keep those parts as they are. Stop and
+   route names stay as they are written on Delhi's buses and boards, because there is no official
+   Hindi list of stop names. Switching back to English restores every original word. */
+(function () {
+  const LV = { Comfortable: "आरामदायक", Moderate: "मध्यम", Busy: "भीड़", Packed: "खचाखच" };
+  const lv = (w) => LV[w] || LV[w[0].toUpperCase() + w.slice(1)] || w;
+  const DAY = { Weekday: "कार्यदिवस", Saturday: "शनिवार", "Sunday or holiday": "रविवार या छुट्टी", Sun: "रवि", Sat: "शनि",
+    Mon: "सोम", Tue: "मंगल", Wed: "बुध", Thu: "गुरु", Fri: "शुक्र", weekday: "कार्यदिवस" };
+  const MON = { Oct: "अक्टूबर", October: "अक्टूबर", Nov: "नवंबर", November: "नवंबर" };
+  const min = (n) => `${n} मिनट`;
+
+  const EXACT = {
+    // navigation and chrome
+    "Home": "होम", "Plan a trip": "यात्रा प्लान करें", "Best time": "सही समय", "Routes": "रूट", "Stops": "स्टॉप",
+    "How we know": "हम कैसे जानते हैं", "Plan": "प्लान", "Live": "लाइव", "Planned": "प्लान किया", "live": "लाइव",
+    "Show me around": "ऐप दिखाएँ", "Switch to night mode": "रात का मोड चालू करें", "Switch to day mode": "दिन का मोड चालू करें",
+    "Change day and time": "दिन और समय बदलें", "Main": "मुख्य",
+    // home
+    "Where are you going?": "आप कहाँ जा रहे हैं?", "From": "कहाँ से", "To": "कहाँ तक", "Swap": "अदला-बदली",
+    "Show buses": "बसें दिखाएँ", "Try": "आज़माएँ", "Search a stop": "स्टॉप खोजें", "Matching stops": "मिलते-जुलते स्टॉप",
+    "Delhi bus crowd index ·": "दिल्ली बस भीड़ सूचकांक ·", "Delhi bus crowd index · live": "दिल्ली बस भीड़ सूचकांक · लाइव",
+    "out of 100": "100 में से", "Tap or drag the line to see any time": "कोई भी समय देखने के लिए लाइन पर टैप करें या खींचें",
+    "Back to now": "अभी पर लौटें", "See crowding now": "अभी की भीड़ देखें", "What would you like to do?": "आप क्या करना चाहेंगे?",
+    "Take the tour": "ऐप का परिचय देखें", "Buses between two stops, with crowding": "दो स्टॉप के बीच बसें, भीड़ के साथ",
+    "Best time to travel": "यात्रा का सही समय", "When your trip is calmest": "कब आपकी यात्रा में सबसे कम भीड़ है",
+    "Crowd right now": "अभी की भीड़", "How busy Delhi's buses are": "दिल्ली की बसों में कितनी भीड़ है",
+    "Find a route": "रूट खोजें", "Look up any bus number": "कोई भी बस नंबर देखें", "Stop information": "स्टॉप की जानकारी",
+    "Every bus at a stop": "एक स्टॉप की हर बस", "Seats free": "खाली सीटें", "Big routes with room right now": "बड़े रूट जिनमें अभी जगह है",
+    "Recent trips": "हाल की यात्राएँ", "Your searches will appear here": "आपकी खोजें यहाँ दिखेंगी", "Trips you searched before": "पहले खोजी गई यात्राएँ",
+    "The data behind every number": "हर आँकड़े के पीछे का डेटा", "Busiest right now": "अभी सबसे ज़्यादा भीड़",
+    "See all": "सब देखें", "Better chance of a seat": "सीट मिलने की बेहतर संभावना",
+    "Delhi bus crowd index through the day. Use the arrow keys to read any time.": "दिन भर दिल्ली बस भीड़ सूचकांक। कोई भी समय देखने के लिए ऐरो कुंजियाँ दबाएँ।",
+    "Crowd index through the day": "दिन भर का भीड़ सूचकांक",
+    "About as busy as half an hour before.": "आधे घंटे पहले जितनी ही भीड़।",
+    "Calmer than half an hour before.": "आधे घंटे पहले से कम भीड़।", "Busier than half an hour before.": "आधे घंटे पहले से ज़्यादा भीड़।",
+    // when dialog
+    "When are you travelling?": "आप कब यात्रा कर रहे हैं?",
+    "Seat Signal follows the current time by default. Choose another day or time to plan ahead.": "Seat Signal अपने-आप मौजूदा समय दिखाता है। पहले से प्लान करने के लिए कोई और दिन या समय चुनें।",
+    "Mon": "सोम", "Tue": "मंगल", "Wed": "बुध", "Thu": "गुरु", "Fri": "शुक्र", "Sat": "शनि", "Sun": "रवि",
+    "Day": "दिन", "Weekday": "कार्यदिवस", "Saturday": "शनिवार", "Sunday or holiday": "रविवार या छुट्टी", "Leaving at": "निकलने का समय",
+    "Cancel": "रद्द करें", "Use this time": "यह समय चुनें", "Go back to live time": "लाइव समय पर लौटें", "Departure time": "निकलने का समय",
+    "Back to live time": "लाइव समय पर लौटें",
+    // levels
+    "Comfortable": "आरामदायक", "Moderate": "मध्यम", "Busy": "भीड़", "Packed": "खचाखच",
+    // tour
+    "Know the crowd before you board": "बस में चढ़ने से पहले भीड़ जानें",
+    "Seat Signal shows how full a Delhi bus is likely to be, stretch by stretch, before you get on. It takes about 30 seconds to show you around.": "Seat Signal चढ़ने से पहले बताता है कि दिल्ली की बस हर हिस्से पर कितनी भरी होगी। परिचय में लगभग 30 सेकंड लगते हैं।",
+    "Skip": "छोड़ें", "Back": "पीछे", "Next": "आगे", "Start planning": "प्लान शुरू करें",
+    "Type where you are and where you're going. Every bus shows how long it takes, how long you'll wait, the fare and how full it's likely to be.": "लिखें कि आप कहाँ हैं और कहाँ जा रहे हैं। हर बस के साथ दिखेगा कि कितना समय लगेगा, कितना इंतज़ार करना होगा, किराया और कितनी भीड़ होगी।",
+    "How busy buses are right now": "अभी बसों में कितनी भीड़ है",
+    "Delhi's crowd index for this half hour, learned from October's e-tickets. Drag across the chart to see other times of day.": "इस आधे घंटे का दिल्ली भीड़ सूचकांक, अक्टूबर के ई-टिकटों से। दिन का कोई और समय देखने के लिए चार्ट पर उँगली खींचें।",
+    "Live, or plan ahead": "लाइव, या पहले से प्लान",
+    "Seat Signal follows the time in Delhi, and shows live buses from the DTC feed. Tap here to plan for another day or time.": "Seat Signal दिल्ली का समय दिखाता है और DTC फ़ीड से लाइव बसें दिखाता है। किसी और दिन या समय के लिए यहाँ टैप करें।",
+    "Everything else is one tap away": "बाकी सब बस एक टैप दूर",
+    "The calmest time for your trip, live buses on any route, every bus at a stop, and how we worked it all out. Tap the ? at the top to see this tour again.": "आपकी यात्रा का सबसे शांत समय, किसी भी रूट की लाइव बसें, एक स्टॉप की हर बस, और हमने यह सब कैसे निकाला। यह परिचय फिर देखने के लिए ऊपर ? दबाएँ।",
+    "Plan a trip ": "यात्रा प्लान करें",
+    // plan page
+    "Compare buses by travel time and how crowded they'll be.": "समय और भीड़ के हिसाब से बसों की तुलना करें।",
+    "Leaving": "निकलना", "Now": "अभी", "Later": "बाद में", "Time": "समय", "Sort by": "क्रम", "Balanced": "संतुलित",
+    "Fastest": "सबसे तेज़", "Calmest": "सबसे कम भीड़", "Cheapest": "सबसे सस्ता", "Pick stops on the map": "नक्शे पर स्टॉप चुनें",
+    "Near me": "मेरे पास", "Hover over or tap the line to see how full each stretch is.": "हर हिस्से की भीड़ देखने के लिए लाइन पर टैप करें।",
+    "Zoom in to see the stops, then tap one to start or end your trip there.": "स्टॉप देखने के लिए ज़ूम करें, फिर यात्रा शुरू या ख़त्म करने के लिए किसी पर टैप करें।",
+    "Choose two stops": "दो स्टॉप चुनें",
+    "Pick where you're starting and where you're going. We'll show the buses, how long they take, and how full they're likely to be.": "चुनें कि आप कहाँ से शुरू कर रहे हैं और कहाँ जा रहे हैं। हम बसें, उनका समय और उनकी भीड़ दिखाएँगे।",
+    "Try a trip": "कोई यात्रा आज़माएँ", "A busy morning commute": "सुबह की भीड़ वाली यात्रा", "Across south Delhi": "दक्षिणी दिल्ली के आर-पार",
+    "With one change": "एक बार बस बदलकर", "Tap a stop for details. Zoom in to see other stops nearby.": "जानकारी के लिए स्टॉप पर टैप करें। आसपास के स्टॉप देखने के लिए ज़ूम करें।",
+    "A calmer time to leave": "निकलने का शांत समय", "Best overall": "सबसे अच्छा", "Least crowded": "सबसे कम भीड़",
+    "How often it comes": "कितनी बार आती है", "Time on the bus": "बस में समय", "Transport Stack ETA": "Transport Stack ETA",
+    "checking…": "जाँच हो रही है…", "Fare per person, e-ticket": "प्रति व्यक्ति किराया, ई-टिकट",
+    "Free for women with a Pink pass": "पिंक पास वाली महिलाओं के लिए मुफ़्त", "Distance by bus": "बस से दूरी", "Crowding": "भीड़",
+    "Chance of a seat when you board": "चढ़ते समय सीट मिलने की संभावना", "Hide stops": "स्टॉप छिपाएँ", "Show stops": "स्टॉप दिखाएँ",
+    "Show on map": "नक्शे पर दिखाएँ", "Show whole trip": "पूरी यात्रा दिखाएँ", "Show whole route": "पूरा रूट दिखाएँ",
+    "listed here, but buses stop there later in the trip": "सूची में यहाँ है, पर बसें वहाँ यात्रा में बाद में रुकती हैं",
+    "Crowding at other times": "दूसरे समय पर भीड़", "For the best overall trip, if you leave earlier or later.": "सबसे अच्छी यात्रा के लिए, अगर आप पहले या बाद में निकलें।",
+    "Tap a time to see how crowded it is.": "भीड़ देखने के लिए कोई समय टैप करें।", "See the whole day": "पूरा दिन देखें",
+    "How these times are worked out": "ये समय कैसे निकाले गए",
+    "Each ride is timed stop by stop from how long buses really took on that stretch at that hour, from bus GPS on 14, 15, 16 and 18 October 2026. When the live feed shows the next bus, the wait is that bus's real arrival; otherwise it's the average wait from the DTC timetable. Stops a short walk apart count as one place, with the walk added. Crowding comes from October 2026 e-tickets. Fares are what October e-tickets cost for the same ride: the DTC fare less the 10% e-ticket discount.": "हर सफ़र का समय स्टॉप-दर-स्टॉप इस पर आधारित है कि उस समय उस हिस्से पर बसों को असल में कितना समय लगा (14, 15, 16 और 18 अक्टूबर 2026 का बस GPS)। जब लाइव फ़ीड अगली बस दिखाती है, तो इंतज़ार उसी बस के असली आने का समय है; नहीं तो DTC समय-सारणी से औसत इंतज़ार। पैदल दूरी पर बने स्टॉप एक ही जगह माने जाते हैं, और पैदल समय जोड़ा जाता है। भीड़ अक्टूबर 2026 के ई-टिकटों से है। किराया वही है जो अक्टूबर में ई-टिकट पर लगा: DTC किराया, 10% ई-टिकट छूट के बाद।",
+    "Limited data": "कम डेटा", "Time estimated": "अनुमानित समय", "No bus seen coming yet": "अभी कोई बस आती नहीं दिख रही",
+    "Few buses at this time": "इस समय कम बसें", "Timetable not known": "समय-सारणी उपलब्ध नहीं",
+    "it plans the other part on a different route": "बाकी हिस्सा यह दूसरे रूट से बताता है",
+    "Few tickets on these routes": "इन रूटों पर कम टिकट",
+    "Every bus between these stops has thin or unclear ticket data for October, so these times and crowding levels are rough.": "इन स्टॉप के बीच हर बस का अक्टूबर का टिकट डेटा कम या अस्पष्ट है, इसलिए ये समय और भीड़ मोटा अनुमान हैं।",
+    "Walk instead": "पैदल जाएँ", "No buses found": "कोई बस नहीं मिली",
+    "We couldn't find a direct bus or a trip with one change between these stops in the October ticket data.": "अक्टूबर के टिकट डेटा में इन स्टॉप के बीच कोई सीधी बस या एक बार बदलकर जाने वाली यात्रा नहीं मिली।",
+    "Map for choosing stops and seeing your trip": "स्टॉप चुनने और यात्रा देखने का नक्शा", "Zoom in": "ज़ूम इन", "Zoom out": "ज़ूम आउट",
+    // best time
+    "See how crowded your trip is at every time of day, and when it's calmest.": "देखें कि दिन के हर समय आपकी यात्रा में कितनी भीड़ है, और कब सबसे कम।",
+    "Show the whole day": "पूरा दिन दिखाएँ", "We'll check your trip every half hour from 5:30 am to 11 pm and show when it's calmest.": "हम सुबह 5:30 से रात 11 बजे तक हर आधे घंटे पर आपकी यात्रा देखेंगे और बताएँगे कि कब सबसे कम भीड़ है।",
+    "Trip": "यात्रा", "Calmest time": "सबसे शांत समय", "Most crowded": "सबसे ज़्यादा भीड़", "Through the day": "दिन भर",
+    "Hover over or tap a bar to see that departure.": "उस समय की यात्रा देखने के लिए किसी पट्टी पर टैप करें।",
+    "Trip time, including waiting": "यात्रा का समय, इंतज़ार सहित", "Buses": "बसें", "Chance of a seat": "सीट की संभावना",
+    "Plan this trip now": "यह यात्रा अभी प्लान करें", "Leaving at ": "निकलने का समय",
+    // routes, stops
+    "Type the number on the front of the bus.": "बस के आगे लिखा नंबर टाइप करें।", "Route number": "रूट नंबर",
+    "For example, 717A, 8 or 534": "जैसे 717A, 8 या 534", "AC": "AC", "Busiest time": "सबसे ज़्यादा भीड़ का समय",
+    "Typical e-ticket fare": "आम ई-टिकट किराया", "Tickets that agree with the stop order": "स्टॉप के क्रम से मेल खाते टिकट",
+    "Each bar is half an hour; the outlined one is the time shown.": "हर पट्टी आधा घंटा है; घेरे वाली पट्टी दिखाया गया समय है।",
+    "Tap a half hour to read it.": "पढ़ने के लिए कोई आधा घंटा टैप करें।",
+    "The line is coloured by how full the bus usually is on each stretch. Hover or tap a stretch or a stop for details, or tap a half hour in \"Through the day\" to see the route at that time.": "लाइन का रंग बताता है कि हर हिस्से पर बस आमतौर पर कितनी भरी होती है। जानकारी के लिए किसी हिस्से या स्टॉप पर टैप करें, या उस समय का रूट देखने के लिए \"दिन भर\" में कोई आधा घंटा टैप करें।",
+    "Find a stop to see every bus that calls there and how full they are.": "स्टॉप खोजें और वहाँ रुकने वाली हर बस और उसकी भीड़ देखें।",
+    "Stop name": "स्टॉप का नाम", "Busiest stops": "सबसे व्यस्त स्टॉप", "Stop": "स्टॉप", "Plan a trip from here": "यहाँ से यात्रा प्लान करें",
+    "Plan a trip to here": "यहाँ तक यात्रा प्लान करें", "Plan from here": "यहाँ से प्लान करें", "Plan to here": "यहाँ तक प्लान करें",
+    "Start here": "यहाँ से शुरू", "Go here": "यहाँ जाएँ", "See every bus at this stop": "इस स्टॉप की हर बस देखें", "Back to this stop": "इस स्टॉप पर लौटें",
+    "Buses usually calmest here": "यहाँ बसें आमतौर पर सबसे खाली", "Buses usually busiest here": "यहाँ बसें आमतौर पर सबसे भरी",
+    "How full buses leaving this stop usually are.": "इस स्टॉप से निकलने वाली बसें आमतौर पर कितनी भरी होती हैं।",
+    "Where it is": "कहाँ है", "Open in full map": "बड़े नक्शे में खोलें", "Tap a nearby stop to see its buses or plan a trip from it.": "आसपास के किसी स्टॉप की बसें देखने या वहाँ से यात्रा प्लान करने के लिए उस पर टैप करें।",
+    "Buses at this stop": "इस स्टॉप की बसें", "Ends here": "यहीं ख़त्म", "We don't know that route": "यह रूट हमें नहीं पता",
+    "We don't know that stop": "यह स्टॉप हमें नहीं पता", "The link may be old, or the route number may have changed.": "लिंक पुराना हो सकता है, या रूट नंबर बदल गया हो।",
+    "The link may be old, or the stop's name may have changed.": "लिंक पुराना हो सकता है, या स्टॉप का नाम बदल गया हो।",
+    "Find a stop": "स्टॉप खोजें", "That didn't load": "यह लोड नहीं हुआ", "Try again": "फिर कोशिश करें",
+    "You are offline. Check your connection and try again.": "आप ऑफ़लाइन हैं। कनेक्शन जाँचें और फिर कोशिश करें।",
+    "Something went wrong on our side.": "हमारी तरफ़ कुछ गड़बड़ हो गई।",
+    "Limited data ": "कम डेटा", "This route had fewer than 600 e-tickets in October, so its crowding is less certain.": "अक्टूबर में इस रूट पर 600 से कम ई-टिकट थे, इसलिए इसकी भीड़ का अनुमान कम पक्का है।",
+    // crowd page
+    "Tap or drag the line, or use the arrow keys, to see any time of day. To plan for another time, use the time button at the top.": "दिन का कोई भी समय देखने के लिए लाइन पर टैप करें, खींचें या ऐरो कुंजियाँ दबाएँ। किसी और समय के लिए ऊपर समय वाला बटन इस्तेमाल करें।",
+    "Peak": "सबसे ज़्यादा", "Tap or drag to see any time": "कोई भी समय देखने के लिए टैप करें या खींचें", "Changing fastest": "सबसे तेज़ी से बदल रहे",
+    "compared with half an hour earlier": "आधे घंटे पहले की तुलना में", "Blue strip under the number: AC bus": "नंबर के नीचे नीली पट्टी: AC बस",
+    "No strip: non-AC bus": "पट्टी नहीं: नॉन-AC बस",
+    // how we know
+    "The data and checks behind every number in Seat Signal. New here?": "Seat Signal के हर आँकड़े के पीछे का डेटा और जाँच। पहली बार आए हैं?",
+    "Rush hours": "भीड़ के घंटे", "Morning, 8 to 11 am, compared with midday": "सुबह 8 से 11 बजे, दोपहर की तुलना में",
+    "Evening, 5 to 9 pm, compared with midday": "शाम 5 से 9 बजे, दोपहर की तुलना में", "Busiest half hour on a weekday": "कार्यदिवस का सबसे व्यस्त आधा घंटा",
+    "Boardings per half hour · drag to explore": "हर आधे घंटे में चढ़ने वाले · देखने के लिए खींचें", "Days of the week": "हफ़्ते के दिन",
+    "Average weekday": "औसत कार्यदिवस", "Average Saturday": "औसत शनिवार", "Average Sunday or holiday": "औसत रविवार या छुट्टी",
+    "Holidays found from the data alone": "सिर्फ़ डेटा से पहचानी गई छुट्टियाँ", "Stop order": "स्टॉप का क्रम",
+    "Routes lined up with the Delhi bus timetable (GTFS)": "दिल्ली बस समय-सारणी (GTFS) से मिलाए गए रूट",
+    "Tickets between timetable stops that ride forwards": "समय-सारणी के स्टॉप के बीच आगे की ओर चलने वाले टिकट",
+    "All tickets that ride forwards": "आगे की ओर चलने वाले सभी टिकट", "Travel times": "यात्रा के समय",
+    "Tickets on routes with a measured length": "मापी गई लंबाई वाले रूटों पर टिकट", "Average bus speed, weekday 6 pm": "औसत बस रफ़्तार, कार्यदिवस शाम 6 बजे",
+    "Average bus speed, weekday 3 am": "औसत बस रफ़्तार, कार्यदिवस सुबह 3 बजे", "Tickets on routes with timetable waiting times": "समय-सारणी वाले इंतज़ार समय के रूटों पर टिकट",
+    "Scheduled departures used for waiting times": "इंतज़ार के लिए इस्तेमाल हुई निर्धारित रवानगियाँ",
+    "E-tickets whose price our fare table matches exactly": "ई-टिकट जिनकी कीमत हमारी किराया तालिका से ठीक मेल खाती है",
+    "Fare table, typical error per ticket": "किराया तालिका, प्रति टिकट आम ग़लती", "Tickets on routes timed from real bus trips": "असली बस यात्राओं से समय वाले रूटों पर टिकट",
+    "Rides within 5 minutes of what the bus really took": "सफ़र जिनका अनुमान असली समय से 5 मिनट के भीतर रहा",
+    "The earlier speed-map method, same rides: typical error, within 5 minutes": "पुराना रफ़्तार-नक्शा तरीका, वही सफ़र: आम ग़लती, 5 मिनट के भीतर",
+    "Stops the timetable lists out of place, found from bus GPS": "समय-सारणी में ग़लत जगह दर्ज स्टॉप, बस GPS से पहचाने गए",
+    "Seat Signal on those rides: typical error, within 5 minutes, closer of the two": "उन्हीं सफ़रों पर Seat Signal: आम ग़लती, 5 मिनट के भीतर, दोनों में ज़्यादा सही",
+    "Speeds on 16 Oct predicted from earlier days, typical error": "16 अक्टूबर की रफ़्तार, पिछले दिनों से अनुमान, आम ग़लती",
+    "Bus speed through the day": "दिन भर बस की रफ़्तार", "Average weekday speed, km/h · drag to explore": "कार्यदिवस की औसत रफ़्तार, km/h · देखने के लिए खींचें",
+    "Week to week": "हफ़्ता-दर-हफ़्ता", "Riders by route and half hour, how closely one week matches another": "रूट और आधे घंटे के हिसाब से यात्री, एक हफ़्ता दूसरे से कितना मिलता है",
+    "Typical change in one route's half hour from one week to the next": "एक हफ़्ते से अगले हफ़्ते एक रूट के आधे घंटे में आम बदलाव",
+    "Busiest weekday half hour, each week": "हर हफ़्ते कार्यदिवस का सबसे व्यस्त आधा घंटा", "Morning rush compared with midday, each week": "हर हफ़्ते सुबह की भीड़, दोपहर की तुलना में",
+    "Of the 20 busiest routes, how many stay in the top 20 the next week": "20 सबसे व्यस्त रूटों में से कितने अगले हफ़्ते भी टॉप 20 में रहते हैं",
+    "How it works": "यह कैसे काम करता है", "Stops in the right order.": "स्टॉप सही क्रम में।",
+    "Each route is lined up with the same route in the Delhi bus timetable (GTFS), matching stop names among that route's own stops. A stop the timetable doesn't list goes where its riders' tickets say it belongs. Routes the timetable doesn't know are ordered from millions of ticket start and end pairs, because people only ride forwards.": "हर रूट को दिल्ली बस समय-सारणी (GTFS) के उसी रूट से मिलाया गया है, उसी रूट के स्टॉप के नामों से। जो स्टॉप समय-सारणी में नहीं है, वह वहाँ रखा गया है जहाँ उसके यात्रियों के टिकट बताते हैं। जो रूट समय-सारणी में नहीं हैं, उनका क्रम लाखों टिकटों के शुरू और आख़िरी स्टॉप से निकाला गया है, क्योंकि लोग आगे की ओर ही सफ़र करते हैं।",
+    "Each ticket counts on every stretch it rides.": "हर टिकट उस हर हिस्से पर गिना जाता है जिस पर वह चलता है।",
+    "A ticket from stop A to stop F is one person on board from A all the way to F.": "स्टॉप A से F तक का टिकट मतलब A से F तक बस में एक व्यक्ति।",
+    "Weekdays, Saturdays, and Sundays or holidays are kept apart.": "कार्यदिवस, शनिवार और रविवार या छुट्टियाँ अलग रखे गए हैं।",
+    "Holidays are spotted as weekdays with much lower demand.": "छुट्टियाँ उन कार्यदिवसों से पहचानी जाती हैं जिनमें माँग बहुत कम रही।",
+    "A crowd index from 0 to 100.": "0 से 100 तक का भीड़ सूचकांक।",
+    "It's calibrated across the whole network, so busy corridors and quiet hours both read clearly.": "इसे पूरे नेटवर्क पर मिलाया गया है, ताकि व्यस्त रास्ते और शांत घंटे दोनों साफ़ दिखें।",
+    "Ride times from real bus trips.": "सफ़र का समय असली बस यात्राओं से।",
+    "Every GPS-tracked bus trip on 14, 15, 16 and 18 October was followed along its route: when it reached and left each stop. Each stretch between two stops is timed by how long buses really took there at that hour, stops at signals and bus stops included. A stretch no bus was seen on falls back to the route's length and the area's measured bus speed.": "14, 15, 16 और 18 अक्टूबर की हर GPS वाली बस यात्रा को उसके रूट पर देखा गया: वह हर स्टॉप पर कब पहुँची और कब निकली। दो स्टॉप के बीच हर हिस्से का समय वही है जो उस समय बसों को असल में लगा, सिग्नल और स्टॉप पर रुकना शामिल। जिस हिस्से पर कोई बस नहीं दिखी, वहाँ रूट की लंबाई और इलाके की मापी गई रफ़्तार इस्तेमाल होती है।",
+    "A second opinion on every trip.": "हर यात्रा पर दूसरी राय।",
+    "Each trip card also asks the Transport Stack ETA Calculator for the same ride and shows its time next to ours. On real October rides it ran about a fifth faster than the buses did, so we keep our own times as the main answer and show its figure for comparison.": "हर यात्रा कार्ड उसी सफ़र के लिए Transport Stack ETA Calculator से भी पूछता है और उसका समय हमारे समय के साथ दिखाता है। अक्टूबर के असली सफ़रों पर उसका समय बसों से लगभग पाँचवाँ हिस्सा कम निकला, इसलिए मुख्य जवाब हमारा समय है और उसका आँकड़ा तुलना के लिए।",
+    "Nearby stops count as one place.": "पास-पास के स्टॉप एक जगह माने जाते हैं।",
+    "The same spot often has several names in the data (\"Tilangpur Kotla\" and \"Tilang Pur Kotla\"), and the stop across the road is another. Trips can start, end or change buses at any stop within a short walk, with the walk added to the time.": "डेटा में एक ही जगह के अक्सर कई नाम होते हैं (\"Tilangpur Kotla\" और \"Tilang Pur Kotla\"), और सड़क पार का स्टॉप एक और नाम। यात्रा थोड़ी पैदल दूरी के किसी भी स्टॉप से शुरू, ख़त्म या बदली जा सकती है, और पैदल समय जोड़ा जाता है।",
+    "Waiting from the live feed, else the timetable.": "इंतज़ार लाइव फ़ीड से, नहीं तो समय-सारणी से।",
+    "When the live bus feed shows the next bus coming, the wait is that bus's real arrival. Otherwise: the DTC timetable lists every scheduled departure. Shifted to each stop by its scheduled running time, it gives how often a bus comes there at that hour and the average wait for someone who turns up then. That wait is part of every trip time, and a change of bus adds a 3-minute walk plus the wait for the next bus.": "जब लाइव बस फ़ीड अगली बस आती दिखाती है, तो इंतज़ार उसी बस के असली आने का समय है। नहीं तो DTC समय-सारणी की हर निर्धारित रवानगी से, हर स्टॉप तक के निर्धारित समय के हिसाब से, निकाला जाता है कि उस घंटे वहाँ बस कितनी बार आती है और उस समय पहुँचने वाले को औसतन कितना इंतज़ार करना होगा। यह इंतज़ार हर यात्रा के समय में शामिल है, और बस बदलने पर 3 मिनट पैदल और अगली बस का इंतज़ार जुड़ता है।",
+    "Fares from what riders paid.": "किराया वही जो यात्रियों ने दिया।",
+    "For each route, the fare for riding a given number of stops is the price most October e-tickets paid for that ride. Fares come in fixed steps (the DTC fare less the 10% e-ticket discount), and a longer ride never costs less. A trip with a change of bus needs one ticket per bus.": "हर रूट पर किसी तय संख्या के स्टॉप का किराया वही है जो अक्टूबर में ज़्यादातर ई-टिकटों पर लगा। किराया तय पायदानों में है (DTC किराया, 10% ई-टिकट छूट के बाद), और लंबा सफ़र कभी सस्ता नहीं होता। बस बदलने वाली यात्रा में हर बस का अलग टिकट लगता है।",
+    "Live by default.": "अपने-आप लाइव।",
+    "The site follows the current time in Delhi and moves on every half hour. Crowding is what's typical for that time, learned from October tickets, not a live count.": "साइट दिल्ली का मौजूदा समय दिखाती है और हर आधे घंटे आगे बढ़ती है। भीड़ उस समय की आम भीड़ है, अक्टूबर के टिकटों से, लाइव गिनती नहीं।",
+    "What this can't tell you yet": "यह अभी क्या नहीं बता सकता",
+    "API documentation:": "API दस्तावेज़:", "Seat Signal": "Seat Signal",
+  };
+
+  // sentences with numbers, times and names: [pattern, Hindi]; names and times pass through as they are
+  const R = [
+    [/^Good (morning|afternoon|evening)\.$/, (m) => ({ morning: "सुप्रभात।", afternoon: "नमस्कार।", evening: "शुभ संध्या।" })[m[1]]],
+    [/^Buses are quiet (right now|on .+), so you have a good chance of getting a seat\.$/, (m) => `${whenHi(m[1])} बसें खाली हैं, सीट मिलने की अच्छी संभावना है।`],
+    [/^Buses are fairly busy (right now|on .+)\. You'll often get a seat, but not on every route\.$/, (m) => `${whenHi(m[1])} बसों में ठीक-ठाक भीड़ है। अक्सर सीट मिल जाती है, पर हर रूट पर नहीं।`],
+    [/^Buses are busy (right now|on .+), so you may have to stand for part of the way\.$/, (m) => `${whenHi(m[1])} बसों में भीड़ है, कुछ रास्ता खड़े होकर जाना पड़ सकता है।`],
+    [/^Buses are packed (right now|on .+)\. Expect to stand, or check a calmer time to travel\.$/, (m) => `${whenHi(m[1])} बसें खचाखच भरी हैं। खड़े होकर जाना होगा, या कोई शांत समय देखें।`],
+    [/^Good (morning|afternoon|evening)\. (.+)$/, (m) => `${({ morning: "सुप्रभात।", afternoon: "नमस्कार।", evening: "शुभ संध्या।" })[m[1]]} ${tr1(m[2]) ?? m[2]}`],
+    [/^Busiest at (.+)\.$/, (m) => `सबसे ज़्यादा भीड़ ${m[1]} पर।`],
+    [/^(Calmer|Busier) than half an hour before\. Busiest at (.+)\.$/, (m) => `आधे घंटे पहले से ${m[1] === "Calmer" ? "कम" : "ज़्यादा"} भीड़। सबसे ज़्यादा भीड़ ${m[2]} पर।`],
+    [/^About as busy as half an hour before\. Busiest at (.+)\.$/, (m) => `आधे घंटे पहले जितनी ही भीड़। सबसे ज़्यादा भीड़ ${m[1]} पर।`],
+    [/^Towards (.+)$/, (m) => `${m[1]} की ओर`],
+    [/^route (.+)$/, (m) => `रूट ${m[1]}`],
+    [/^Non-AC$/, () => "नॉन-AC"],
+    [/^(\d+) of (\d+)$/, (m) => m[2] === "100" ? `100 में से ${m[1]}` : `${m[1]} / ${m[2]}`],
+    [/^Trip (\d+): (.+)$/, (m) => `यात्रा ${m[1]}: ${m[2]}`],
+    [/^[Ff]rom ([^·]+)$/, (m) => `${m[1]} से`],
+    [/^Leave (\d+) minutes (earlier|later), at (.+), and the bus is about (\d+)% less crowded\.$/, (m) => `${m[1]} मिनट ${m[2] === "later" ? "बाद" : "पहले"}, ${m[3]} पर निकलें, बस में लगभग ${m[4]}% कम भीड़ होगी।`],
+    [/^(\d+) ways? to (.+)$/, (m) => `${m[2]} जाने के ${m[1]} तरीके`],
+    [/^(Weekday|Saturday|Sunday or holiday|Mon|Tue|Wed|Thu|Fri|Sat|Sun), (.+)$/, (m) => `${DAY[m[1]]}, ${m[2]}`],
+    [/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun|Weekday) (\d.+)$/, (m) => `${DAY[m[1]]} ${m[2]}`],
+    [/^([\d.]+) min$/, (m) => min(m[1])],
+    [/^([\d.]+%), ([\d.]+)% of rides$/, (m) => `${m[1]}, ${m[2]}% सफ़र`],
+    [/^(weekday|Saturday|Sunday) ([\d,]+)$/, (m) => `${{ weekday: "कार्यदिवस", Saturday: "शनिवार", Sunday: "रविवार" }[m[1]]} ${m[2]}`],
+    [/^([\d.]+) km\/h on average$/, (m) => `औसतन ${m[1]} km/h`],
+    [/^(\d+(?:\.\d+)?) min, (.+)$/, (m) => `${m[1]} मिनट, ${tr1(m[2]) ?? m[2]}`],
+    [/^(Direct|(\d+) changes?), including about (\d+) minutes? waiting(?: and (\d+) minutes? walking)?$/, (m) =>
+      `${m[1] === "Direct" ? "सीधी बस" : `${m[2]} बार बस बदलें`}, लगभग ${min(m[3])} इंतज़ार${m[4] ? ` और ${min(m[4])} पैदल` : ""} सहित`],
+    [/^Bus at (.+)$/, (m) => `${m[1]} पर बस`],
+    [/^about (\d.+[ap]m)$/, (m) => `लगभग ${m[1]}`],
+    [/^about (\d+) minutes?$/, (m) => `लगभग ${min(m[1])}`],
+    [/^in about (\d+) minutes?, from the timetable$/, (m) => `लगभग ${min(m[1])} में, समय-सारणी से`],
+    [/^from the timetable$/, () => "समय-सारणी से"], [/^from the live feed$/, () => "लाइव फ़ीड से"],
+    [/^A bus every (\d+) minutes?$/, (m) => `हर ${min(m[1])} में एक बस`],
+    [/^a bus every (\d+) minutes?$/, (m) => `हर ${min(m[1])} में एक बस`],
+    [/^few buses at this time$/, () => "इस समय कम बसें"], [/^timetable not known$/, () => "समय-सारणी उपलब्ध नहीं"],
+    [/^usually (\d+)–(\d+) min$/, (m) => `आमतौर पर ${m[1]}–${m[2]} मिनट`],
+    [/^9 in 10 rides under (\d+) min, from real bus trips$/, (m) => `10 में से 9 सफ़र ${min(m[1])} से कम, असली बस यात्राओं से`],
+    [/^(\d+) minutes? riding$/, (m) => `${min(m[1])} सफ़र`],
+    [/^(\d+) minutes? on (.+)$/, (m) => `${m[2]} पर ${min(m[1])}`],
+    [/^agrees with our (\d+) min from real bus trips$/, (m) => `असली बस यात्राओं से हमारे ${min(m[1])} से मेल खाता है`],
+    [/^(\d+) min (longer|shorter) than our (\d+) min from real bus trips$/, (m) => `असली बस यात्राओं से हमारे ${min(m[3])} से ${min(m[1])} ${m[2] === "longer" ? "ज़्यादा" : "कम"}`],
+    [/^You reach (.+)$/, (m) => `आप ${m[1]} पहुँचेंगे`],
+    [/^Live: bus due in (\d+) minutes?$/, (m) => `लाइव: बस ${min(m[1])} में`], [/^Live: bus at the stop$/, () => "लाइव: बस स्टॉप पर"],
+    [/^Next (.+) is (\d+) stops? away, due in about (\d+) minutes?$/, (m) => `अगली ${m[1]} ${m[2]} स्टॉप दूर है, लगभग ${min(m[3])} में आएगी`],
+    [/^A (.+) is at the stop now$/, (m) => `एक ${m[1]} अभी स्टॉप पर है`],
+    [/^This bus is running about (\d+) min (slower|faster) than usual$/, (m) => `यह बस आमतौर से लगभग ${min(m[1])} ${m[2] === "slower" ? "धीमी" : "तेज़"} चल रही है`],
+    [/^Wait about (\d+) minutes? \((.+)\), then (.+)$/, (m) => `लगभग ${min(m[1])} इंतज़ार (${tr1(m[2]) ?? m[2]}), फिर ${tr1(m[3]) ?? m[3]}`],
+    [/^Bus due in about (\d+) minutes? \(live\), then (.+)$/, (m) => `बस लगभग ${min(m[1])} में (लाइव), फिर ${tr1(m[2]) ?? m[2]}`],
+    [/^Bus at the stop now \(live\), then (.+)$/, (m) => `बस अभी स्टॉप पर (लाइव), फिर ${tr1(m[1]) ?? m[1]}`],
+    [/^(\d{1,2}:\d{2} [ap]m) to (\d{1,2}:\d{2} [ap]m)$/, (m) => `${m[1]} से ${m[2]}`],
+    [/^(\d+) stops?$/, (m) => `${m[1]} स्टॉप`],
+    [/^(comfortable|moderate|busy|packed), seat chance (\d+)%$/, (m) => `${lv(m[1])}, सीट की संभावना ${m[2]}%`],
+    [/^(comfortable|moderate|busy|packed) from here$/, (m) => `यहाँ से ${lv(m[1])}`],
+    [/^(Comfortable|Moderate|Busy|Packed) when you board, (\d+)% chance of a seat$/, (m) => `चढ़ते समय ${lv(m[1])}, सीट की ${m[2]}% संभावना`],
+    [/^To the next stop: (comfortable|moderate|busy|packed) \((\d+) of 100\)$/, (m) => `अगले स्टॉप तक: ${lv(m[1])} (100 में से ${m[2]})`],
+    [/^Change buses at (.+)\. Walk about 3 minutes, then wait about (\d+) minutes? \((.+)\)\.$/, (m) => `${m[1]} पर बस बदलें। लगभग 3 मिनट पैदल, फिर लगभग ${min(m[2])} इंतज़ार (${tr1(m[3]) ?? m[3]})।`],
+    [/^Get off at (.+) and walk to (.+), about 3 minutes, then wait about (\d+) minutes? \((.+)\)\.$/, (m) => `${m[1]} पर उतरें और ${m[2]} तक पैदल जाएँ, लगभग 3 मिनट, फिर लगभग ${min(m[3])} इंतज़ार (${tr1(m[4]) ?? m[4]})।`],
+    [/^Walk about (\d+) minutes? \((\d+) m\) to (.+)\.$/, (m) => `${m[3]} तक लगभग ${min(m[1])} (${m[2]} मीटर) पैदल।`],
+    [/^one ticket per bus: (.+)$/, (m) => `हर बस का अलग टिकट: ${m[1]}`],
+    [/^(\d+) more routes? also runs? between these stops\. (?:They're|It's) hidden because (?:their|its) October ticket data is too thin to trust (?:their|its) times\.$/, (m) => `इन स्टॉप के बीच ${m[1]} और रूट भी चलते हैं। अक्टूबर का टिकट डेटा कम होने से उनके समय पर भरोसा नहीं, इसलिए वे छिपाए गए हैं।`],
+    [/^(.+) and (.+) are about (\d+) m apart\. It's quicker to walk than to wait for a bus\.$/, (m) => `${m[1]} और ${m[2]} लगभग ${m[3]} मीटर दूर हैं। बस का इंतज़ार करने से पैदल जाना जल्दी है।`],
+    [/^crowding (\d+)$/, (m) => `भीड़ ${m[1]}`],
+    [/^Leave at (.+), crowding (\d+)$/, (m) => `${m[1]} पर निकलें, भीड़ ${m[2]}`],
+    [/^(.+), crowding (\d+)$/, (m) => `${m[1]}, भीड़ ${m[2]}`],
+    [/^(\d+) of 100$/, (m) => `100 में से ${m[1]}`],
+    [/^(.+) then (.+)$/, (m) => `${m[1]}, फिर ${m[2]}`],
+    [/^Route (.+), (AC|non-AC)$/, (m) => `रूट ${m[1]}, ${m[2] === "AC" ? "AC" : "नॉन-AC"}`],
+    [/^Route (.+) (up|down)$/, (m) => `रूट ${m[1]} (${m[2] === "up" ? "अप" : "डाउन"})`],
+    [/^([\d,]+) e-tickets(?: in October)?$/, (m) => `${m[0].includes("October") ? "अक्टूबर में " : ""}${m[1]} ई-टिकट`],
+    [/^Crowding at (.+), (weekday|Saturday|Sunday or holiday)$/, (m) => `${m[1]} पर भीड़, ${DAY[m[2]] || m[2]}`],
+    [/^Along the route at (.+)$/, (m) => `${m[1]} पर रूट के साथ`], [/^Along the route at$/, () => "रूट के साथ, समय"],
+    [/^(\d+) routes?$/, (m) => `${m[1]} रूट`], [/^([\d,]+) trips in October$/, (m) => `अक्टूबर में ${m[1]} यात्राएँ`],
+    [/^(\d+) route directions?$/, (m) => `${m[1]} रूट दिशाएँ`], [/^([\d,]+) trips started or ended here in October$/, (m) => `अक्टूबर में ${m[1]} यात्राएँ यहाँ शुरू या ख़त्म हुईं`],
+    [/^(\d+) more stops?$/, (m) => `आगे ${m[1]} स्टॉप`],
+    [/^Getting (calmer|busier), (down|up) ([\d.]+)$/, (m) => `${m[1] === "calmer" ? "भीड़ घट रही" : "भीड़ बढ़ रही"}, ${m[3]} ${m[2] === "down" ? "कम" : "ज़्यादा"}`],
+    [/^([\d.]+) times busier$/, (m) => `${m[1]} गुना ज़्यादा भीड़`], [/^([\d.]+) to ([\d.]+) times$/, (m) => `${m[1]} से ${m[2]} गुना`],
+    [/^([\d.]+) to ([\d.]+)%?$/, (m) => `${m[1]} से ${m[2]}${m[0].endsWith("%") ? "%" : ""}`],
+    [/^([\d.:]+(?: [ap]m)?) or ([\d.:]+(?: [ap]m)?)$/, (m) => `${m[1]} या ${m[2]}`],
+    [/^correlation ([\d.]+) or higher$/, (m) => `सहसंबंध ${m[1]} या अधिक`],
+    [/^(\d+) Oct, (\d+) Oct$/, (m) => `${m[1]} अक्टूबर, ${m[2]} अक्टूबर`],
+    [/^([\d.]+)% of tickets$/, (m) => `${m[1]}% टिकट`], [/^([\d.]+)% of rides$/, (m) => `${m[1]}% सफ़र`],
+    [/^(\d+) on (\d+) routes$/, (m) => `${m[2]} रूटों पर ${m[1]}`],
+    [/^Busiest route, (.+)$/, (m) => `सबसे व्यस्त रूट, ${m[1]}`],
+    [/^(\d+) full weeks of October weekdays, compared with each other$/, (m) => `अक्टूबर के ${m[1]} पूरे हफ़्तों के कार्यदिवस, आपस में तुलना`],
+    [/^Ride times checked against ([\d,]+) real rides on 16 October \(a day left out of the model\), typical error$/, (m) => `16 अक्टूबर के ${m[1]} असली सफ़रों पर जाँचा गया समय (यह दिन मॉडल में नहीं था), आम ग़लती`],
+    [/^Transport Stack ETA Calculator on (\d+) of the same real rides: typical error, within 5 minutes$/, (m) => `उन्हीं असली सफ़रों में से ${m[1]} पर Transport Stack ETA Calculator: आम ग़लती, 5 मिनट के भीतर`],
+    [/^Crowding comes from ([\d,]+) ONDC e-tickets on Delhi buses, 1 to 31 October 2026\. Travel times come from the real length of each route and from bus GPS: about ([\d,]+) buses tracked on (.+)\. These checks show how far each part can be trusted\.$/,
+      (m) => `भीड़ 1 से 31 अक्टूबर 2026 के दिल्ली बसों के ${m[1]} ONDC ई-टिकटों से है। यात्रा का समय हर रूट की असली लंबाई और बस GPS से है: ${m[3].replace(/Oct/g, "अक्टूबर")} को लगभग ${m[2]} बसें ट्रैक हुईं। ये जाँचें बताती हैं कि हर हिस्से पर कितना भरोसा किया जा सकता है।`],
+    [/^E-tickets are only some of the riders, (.+)$/, () => "ई-टिकट कुछ ही यात्रियों के हैं, इसलिए सूचकांक लोगों को गिनता नहीं, भीड़ की तुलना करता है। पिंक पास पर मुफ़्त यात्रा करने वाली महिलाएँ, और काग़ज़ी व पास टिकट, डेटा में बिल्कुल नहीं हैं, इसलिए असली बसें दिखाए गए से ज़्यादा भरी हो सकती हैं। 600 से कम टिकट वाले रूट 'कम डेटा' दिखाए गए हैं। कुछ रूट (लगभग 2% टिकट) मौजूदा समय-सारणी में नहीं हैं, इसलिए उनका समय सिर्फ़ आख़िरी स्टॉप से है। शनिवार का समय कार्यदिवस और रविवार का औसत है, क्योंकि शनिवार का GPS नहीं लिया गया। लाइव बस न दिखे तो इंतज़ार DTC समय-सारणी से है; असली बसें साथ-साथ आ सकती हैं या देर से चल सकती हैं। सफ़र का समय अक्टूबर का है; असामान्य ट्रैफ़िक वाले दिन यह अलग होगा।"],
+    [/^Seat Signal is built for the Transport Stack Hackathon 2026, Delhi, (.+)$/, () => "Seat Signal, Transport Stack Hackathon 2026, दिल्ली के लिए बना है, समस्या 2: भीड़ जानने वाला यात्रा प्लानर। डेटा: Transport Stack और IIIT दिल्ली का ONDC बस ई-टिकट डेटा। API दस्तावेज़:"],
+    [/^Bus (.+), at (.+)$/, (m) => `बस ${m[1]}, ${m[2]} पर`],
+    [/^seen (\d+) (s|min) ago(?:, (.+))?$/, (m) => `${m[1]} ${m[2] === "s" ? "सेकंड" : "मिनट"} पहले दिखी${m[3] ? `, ${(tr1("This bus is " + m[3]) ?? m[3]).replace(/^यह बस /, "")}` : ""}`],
+    [/^(\d+) buses on this route right now, shown on the map$/, (m) => `इस रूट पर अभी ${m[1]} बसें, नक्शे पर दिखाई गईं`],
+    [/^1 bus on this route right now, shown on the map$/, () => "इस रूट पर अभी 1 बस, नक्शे पर दिखाई गई"],
+  ];
+  function whenHi(w) {
+    if (w === "right now") return "अभी";
+    const m = w.match(/^on (a weekday|Saturday|a Sunday or holiday) at (.+)$/);
+    return m ? `${{ "a weekday": "कार्यदिवस", Saturday: "शनिवार", "a Sunday or holiday": "रविवार या छुट्टी" }[m[1]]} को ${m[2]} पर` : w;
+  }
+  function tr1(t) {
+    if (t in EXACT) return EXACT[t];
+    for (const [re, f] of R) { const m = t.match(re); if (m) { const out = f(m); if (out != null) return out; } }
+    return null;
+  }
+  function tr(t) {
+    const one = tr1(t);
+    if (one != null) return one;
+    if (t.includes(" · ")) {                                      // "13 stops · ₹18 · comfortable, seat chance 66%"
+      let changed = false;
+      const parts = t.split(" · ").map((p) => { const x = tr1(p); if (x != null) { changed = true; return x; } return p; });
+      if (changed) return parts.join(" · ");
+    }
+    const m = t.match(/^(.+) to (.+)$/);                           // "Badarpur Border (T) to Kapashera Border"
+    if (m && /^[A-Z0-9]/.test(m[1]) && /^[A-Z0-9]/.test(m[2]) && !/[.!?]$/.test(t)) return `${m[1]} से ${m[2]}`;
+    return null;
+  }
+
+  const orig = new WeakMap();                                      // node -> its English, to switch back
+  const origAttr = new WeakMap();
+  const SKIP = ".plate, script, style, .leaflet-tile-pane, textarea";
+  const ATTRS = ["placeholder", "aria-label", "title"];
+  let on = false, obs = null;
+  // short labels where space is tight: the top navigation and the phone tab bar
+  const NAV = { "Plan a trip": "यात्रा", "Best time": "सही समय", "How we know": "हमारा डेटा", "Plan": "प्लान" };
+  function doText(n) {
+    if (!n.parentElement || n.parentElement.closest(SKIP)) return;
+    const raw = n.nodeValue, t = raw.trim();
+    if (!t || !/[A-Za-z]/.test(t)) return;
+    const h = (n.parentElement.closest(".nav, .tabbar") && NAV[t]) || tr(t);
+    if (h != null && h !== t) { orig.set(n, raw); n.nodeValue = raw.replace(t, h); }
+  }
+  function doEl(el) {
+    if (el.closest && el.closest(SKIP)) return;
+    for (const a of ATTRS) {
+      const v = el.getAttribute && el.getAttribute(a);
+      if (!v || !/[A-Za-z]/.test(v)) continue;
+      const h = tr(v.trim());
+      if (h != null && h !== v) { const o = origAttr.get(el) || {}; o[a] = v; origAttr.set(el, o); el.setAttribute(a, h); }
+    }
+  }
+  function walk(root) {
+    if (root.nodeType === 3) return doText(root);
+    if (root.nodeType !== 1) return;
+    doEl(root);
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let n; while ((n = w.nextNode())) n.nodeType === 3 ? doText(n) : doEl(n);
+  }
+  function apply() {
+    document.documentElement.lang = on ? "hi" : "en";
+    if (on) {
+      walk(document.body);
+      obs = obs || new MutationObserver((ms) => { for (const m of ms) { if (m.type === "characterData") doText(m.target); else if (m.type === "attributes") doEl(m.target); else m.addedNodes.forEach(walk); } });
+      obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+    } else if (obs) {
+      obs.disconnect();
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      let n; while ((n = w.nextNode())) {
+        if (n.nodeType === 3 && orig.has(n)) n.nodeValue = orig.get(n);
+        else if (n.nodeType === 1 && origAttr.has(n)) { for (const [a, v] of Object.entries(origAttr.get(n))) n.setAttribute(a, v); origAttr.delete(n); }
+      }
+    }
+    document.querySelectorAll("[data-lang]").forEach((b) => { b.textContent = on ? "English" : "हिंदी"; b.setAttribute("aria-label", on ? "Switch to English" : "हिंदी में देखें"); b.setAttribute("lang", on ? "en" : "hi"); });
+  }
+  const saved = (() => { try { return JSON.parse(localStorage.getItem("ss-lang")); } catch { return null; } })();
+  on = saved ? saved === "hi" : (navigator.language || "").toLowerCase().startsWith("hi");
+  window.ssLang = { tr, get hindi() { return on; },
+    set(hi) { on = hi; try { localStorage.setItem("ss-lang", JSON.stringify(hi ? "hi" : "en")); } catch {} apply(); } };
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-lang]"); if (b) { e.preventDefault(); window.ssLang.set(!on); } });
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", apply); else apply();
+})();

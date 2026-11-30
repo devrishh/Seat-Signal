@@ -62,7 +62,7 @@ def _fields(b: bytes, s: int = 0, e: int | None = None) -> dict[int, list]:
 
 
 def parse(b: bytes) -> tuple[int, list[dict]]:
-    """FeedMessage -> (feed timestamp, [{route, lat, lon, ts, plate}])."""
+    """FeedMessage -> (feed timestamp, [{route, lat, lon, ts, plate, start (minutes after midnight)}])."""
     top = _fields(b)
     hdr = _fields(b, *top[1][0]) if 1 in top else {}
     txt = lambda span: b[span[0]:span[1]].decode("utf-8", "replace")
@@ -78,8 +78,15 @@ def parse(b: bytes) -> tuple[int, list[dict]]:
         if 5 not in trip or 1 not in pos or 2 not in pos:
             continue
         plate = txt(veh[3][0]) if 3 in veh else txt(veh[1][0]) if 1 in veh else ""
+        start = None                     # when this trip set off from its first stop ("20:56:31")
+        if 2 in trip:
+            try:
+                hh, mm, *_ = txt(trip[2][0]).split(":")
+                start = int(hh) * 60 + int(mm)
+            except ValueError:
+                pass
         buses.append(dict(route=txt(trip[5][0]), lat=float(pos[1][0]), lon=float(pos[2][0]),
-                          ts=int(v[5][0]) if 5 in v else 0, plate=plate))
+                          ts=int(v[5][0]) if 5 in v else 0, plate=plate, start=start))
     return int(hdr[3][0]) if 3 in hdr else 0, buses
 
 

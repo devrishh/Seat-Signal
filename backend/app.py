@@ -36,6 +36,13 @@ with gzip.open(MODEL_PATH, "rb") as f:
     M = pickle.load(f)
 ROUTES, STOPS, STOP_ROUTES, META = M["routes"], M["stops"], M["stop_routes"], M["meta"]
 TRAVEL = Travel(ROUTES, ROOT / "data")
+# Stops the timetable lists in the wrong place along a route: bus GPS shows the buses reach them
+# much later in the trip (pipeline/find_misplaced.py). Not offered for boarding or getting off on
+# that route, and marked in its stop list, until the timetable is corrected.
+_mp = ROOT / "data" / "misplaced.json"
+MISPLACED = {rid: set(ks) for rid, ks in (json.loads(_mp.read_text())["stops"] if _mp.exists() else {}).items()}
+for _k in STOP_ROUTES:
+    STOP_ROUTES[_k] = [(rid, i) for rid, i in STOP_ROUTES[_k] if i not in MISPLACED.get(rid, ())]
 # e-ticket fare by route and number of stops ridden (pipeline/build_fares.py); optional
 _fp = ROOT / "data" / "fares.json"
 FARES = json.loads(_fp.read_text()) if _fp.exists() else {}
@@ -133,8 +140,24 @@ def live_buses_on(rid: str):
             if dkm < best:
                 best, k_best = dkm, k
         if k_best is not None:
-            out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), plate=b["plate"], age=b["age"], at=k_best))
+            out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), plate=b["plate"], age=b["age"], at=k_best,
+                            behind=behind_usual(rid, k_best, b.get("start"))))
     return out
+
+
+def behind_usual(rid: str, at: int, start: int | None) -> int | None:
+    """How many minutes slower than usual a live bus has been since its trip set off: time since
+    the feed's trip start, against how long buses usually take from the first stop to stop `at`.
+    Only for routes whose stop order comes from the timetable, so stop 0 really is where trips start."""
+    if start is None or at < 3 or ROUTES[rid].get("order_source") != "gtfs":
+        return None
+    now = datetime.now(IST)
+    elapsed = (now.hour * 60 + now.minute - start) % 1440
+    d = 2 if now.weekday() == 6 else 1 if now.weekday() == 5 else 0
+    usual = ride(rid, 0, at, start, d)["minutes"]
+    if not (8 <= elapsed <= 240) or usual < 5:
+        return None
+    return round(elapsed - usual)
 
 
 def live_next(rid: str, i: int, minute: int, d: int):
@@ -144,7 +167,7 @@ def live_next(rid: str, i: int, minute: int, d: int):
         return None
     b = max(near, key=lambda x: x["at"])
     eta = 0 if b["at"] == i else ride(rid, b["at"], i, minute, d)["minutes"]
-    return dict(eta=round(eta), stops_away=i - b["at"], plate=b["plate"], age=b["age"])
+    return dict(eta=round(eta), stops_away=i - b["at"], plate=b["plate"], age=b["age"], behind=b.get("behind"))
 
 
 def m2s(hhmm: str) -> int:
@@ -210,9 +233,25 @@ def fare_of(rid: str, i: int, j: int) -> float | None:
     return None if mf is None else round(mf * 2) / 2
 
 
+# How much real rides vary around the typical time, by route and rush hour (pipeline/build_spread.py)
+_spp = ROOT / "data" / "spread.json"
+SPREAD = json.loads(_spp.read_text()) if _spp.exists() else None
+
+
+def ride_range(rid: str, minutes: float, minute: float):
+    """(usual low, usual high, 9-in-10 bound) for a ride the model times at `minutes`."""
+    if not SPREAD or minutes <= 0:
+        return None
+    h = int(minute // 60) % 24
+    band = next((b for b, (lo, hi) in SPREAD["bands"].items() if lo <= h < hi), "off")
+    q25, q75, q90, _ = SPREAD["routes"].get(rid, {}).get(band) or SPREAD["all"][band]
+    return minutes * q25, minutes * q75, minutes * q90
+
+
 def leg_out(rid, i, j, minute, d) -> dict:
     r = ROUTES[rid]
     x = ride(rid, i, j, minute, d)
+    rr = ride_range(rid, x["minutes"], minute) if x["time_source"] != "estimate" else None
     return dict(route=route_label(rid), board=STOPS[r["stops"][i]]["name"],
                 alight=STOPS[r["stops"][j]]["name"], stops=j - i,
                 depart=fmt(minute), arrive=fmt(minute + x["minutes"]),
@@ -220,7 +259,9 @@ def leg_out(rid, i, j, minute, d) -> dict:
                 level=level(x["crowd"]), seat_chance=seat_chance(x["board_crowd"]),
                 profile=x["profile"], km=None if x["km"] is None else round(x["km"], 1),
                 time_source=x["time_source"], fare=fare_of(rid, i, j),
-                stop_names=[STOPS[s]["name"] for s in r["stops"][i:j + 1]])
+                stop_names=[STOPS[s]["name"] for s in r["stops"][i:j + 1]],
+                ride_range=None if rr is None else [round(rr[0]), round(rr[1]), round(rr[2])],
+                misplaced=[k - i for k in sorted(MISPLACED.get(rid, ())) if i < k < j])
 
 
 def evaluate(option: tuple, minute: float, d: int, a: str | None = None, b: str | None = None,
@@ -257,6 +298,9 @@ def evaluate(option: tuple, minute: float, d: int, a: str | None = None, b: str 
                 fare=None if any(l["fare"] is None for l in legs) else sum(l["fare"] for l in legs),
                 wait=sum(l["wait"] for l in legs), ride=sum(l["minutes"] for l in legs),
                 walk_start=walk_start, walk_end=walk_end,
+                ride_range=None if any(l["ride_range"] is None for l in legs) else
+                [sum(l["ride_range"][0] for l in legs), sum(l["ride_range"][1] for l in legs),
+                 sum(l["ride_range"][2] for l in legs)],
                 walk_start_m=round((TRAVEL.walk_km(a, board_key) or 0) * 1000, -1) if walk_start else 0,
                 walk_end_m=round((TRAVEL.walk_km(alight_key, b) or 0) * 1000, -1) if walk_end else 0,
                 confidence="low" if any(l["route"]["low_data"] for l in legs) else "high")
@@ -565,7 +609,8 @@ def route(rid: str, time: str | None = None, day: str | None = None):
     worst_s = max(active, key=lambda s: prof[s])
     return dict(route=route_label(rid), tickets=r["tickets"], median_fare=r["median_fare"],
                 order_confidence=round(r["consistency"], 3), slot=fmt(slot * 30),
-                stops=[dict(name=STOPS[s]["name"], key=s) for s in r["stops"]],
+                stops=[dict(name=STOPS[s]["name"], key=s, misplaced=k in MISPLACED.get(rid, ()))
+                       for k, s in enumerate(r["stops"])],
                 segments=[round(float(x)) for x in c[slot]],
                 segments_by_slot=[[round(float(x)) for x in c[s]] for s in range(10, 46)],   # 5 am to 11 pm, for the map
                 hourly=[round(float(x)) for x in prof], peak_by_slot=[round(float(x)) for x in c.max(1)],
@@ -707,6 +752,7 @@ def validation():
     v["stability"] = json.loads(st.read_text()) if st.exists() else None
     ec = ROOT / "data" / "eta_check.json"
     v["eta_check"] = json.loads(ec.read_text()) if ec.exists() else None
+    v["misplaced_stops"] = dict(stops=sum(len(x) for x in MISPLACED.values()), routes=len(MISPLACED))
     rc = ROOT / "data" / "runtimes_check.json"
     v["runtimes"] = json.loads(rc.read_text()) if rc.exists() else None
     if v["runtimes"]:
