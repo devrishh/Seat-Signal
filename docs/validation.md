@@ -119,17 +119,18 @@ modelled as Sunday-type days.
 - **The GTFS is the 2022–23 edition.** About 15% of tickets are on newer routes it doesn't
   list (D-series, ML, 801 airport services). They are timed from the distance between their
   two end stops.
-- **Ride times come from four days of GPS** (14, 15, 16 and 18 October). Stretches no bus was
+- **Backup ride times come from four days of GPS** (14, 15, 16 and 18 October). Stretches no bus was
   seen on fall back to the route's length and the area's measured speed.
 
-## 7. Refinements: ranges, out-of-place stops, pace, Hindi
+## 7. Refinements: ETA Calculator times, out-of-place stops, pace, places, Hindi
 
-- **Ride-time range.** Every trip card shows the usual range and a "9 in 10 rides" bound, not
-  just one number. For each route and time band (morning 7–11, evening 4–9 pm, other hours),
-  the GPS rides on 14–18 October give the 25th, 75th and 90th percentile of real time ÷ our
-  estimate. Across the city the middle half of rides take 0.90–1.13× our estimate and 9 in 10
-  finish within 1.22× (morning) to 1.35× (evening). 1,264 routes have enough rides for their
-  own range; the rest use the city-wide one. (`pipeline/build_spread.py`, `data/spread.json`)
+- **Ride times from the Transport Stack ETA Calculator.** Every bus ride shown in a trip is now
+  timed by the Transport Stack ETA Calculator, asked for that route between the two stops at that
+  time (all legs in parallel, cached for 15 minutes, a 7-second budget). A ride it doesn't answer
+  for in time, or answers only with another route, keeps the GPS time, and the card says which.
+  Best time scales each half hour by the ETA Calculator's answer at the nearest of 8:30 am,
+  1:30 pm and 6:30 pm. The GPS model is the backup, and is still what the checks in section 3
+  measure.
 - **Stops the timetable lists out of place.** Bus GPS shows 22 stops on 21 routes that buses
   actually serve later in the trip than the timetable says (for example Najafgarh Chawla Stand
   on 978 up). A stop is flagged when, on at least 70% of 30+ trips, buses skip ahead more than

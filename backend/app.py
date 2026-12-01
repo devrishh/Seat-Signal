@@ -12,6 +12,7 @@ import json
 import os
 import pickle
 import re
+from concurrent.futures import ThreadPoolExecutor, wait as _wait
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -248,9 +249,12 @@ def ride_range(rid: str, minutes: float, minute: float):
     return minutes * q25, minutes * q75, minutes * q90
 
 
-def leg_out(rid, i, j, minute, d) -> dict:
+def leg_out(rid, i, j, minute, d, eta: float | None = None) -> dict:
+    """eta: the Transport Stack ETA's ride time over ours for this leg; it replaces our time."""
     r = ROUTES[rid]
     x = ride(rid, i, j, minute, d)
+    if eta:
+        x = dict(x, minutes=x["minutes"] * eta, time_source="eta")
     rr = ride_range(rid, x["minutes"], minute) if x["time_source"] != "estimate" else None
     return dict(route=route_label(rid), board=STOPS[r["stops"][i]]["name"], board_key=r["stops"][i],
                 alight_key=r["stops"][j],
@@ -266,7 +270,7 @@ def leg_out(rid, i, j, minute, d) -> dict:
 
 
 def evaluate(option: tuple, minute: float, d: int, a: str | None = None, b: str | None = None,
-             live_eta: float | None = None) -> dict:
+             live_eta: float | None = None, eta: dict | None = None) -> dict:
     """option = ((rid, i, j), ...) legs. a and b: the stops the rider chose, when the trip starts
     or ends at a stop a short walk away (the walk is part of the trip)."""
     first, last = option[0], option[-1]
@@ -281,7 +285,7 @@ def evaluate(option: tuple, minute: float, d: int, a: str | None = None, b: str 
         if n == 0 and live_eta is not None and live_eta >= walk_start:
             w, src = live_eta - walk_start, "live"      # the real next bus, from the live feed
         t += w
-        leg = leg_out(rid, i, j, t, d)
+        leg = leg_out(rid, i, j, t, d, (eta or {}).get((rid, i, j)))
         leg.update(wait=round(w), every=every, wait_source=src)
         legs.append(leg)
         t += leg["minutes"]
@@ -294,7 +298,9 @@ def evaluate(option: tuple, minute: float, d: int, a: str | None = None, b: str 
                 crowd=round(crowd), peak=max(l["peak"] for l in legs), level=level(crowd),
                 seat_chance=legs[0]["seat_chance"], stops=int(w.sum()),
                 km=None if any(l["km"] is None for l in legs) else round(sum(l["km"] for l in legs), 1),
-                time_source="trips" if all(l["time_source"] == "trips" for l in legs)
+                time_source="eta" if all(l["time_source"] == "eta" for l in legs)
+                else "eta+gps" if any(l["time_source"] == "eta" for l in legs)
+                else "trips" if all(l["time_source"] == "trips" for l in legs)
                 else "gps" if all(l["time_source"] in ("gps", "trips", "trips+estimate") for l in legs) else "estimate",
                 fare=None if any(l["fare"] is None for l in legs) else sum(l["fare"] for l in legs),
                 wait=sum(l["wait"] for l in legs), ride=sum(l["minutes"] for l in legs),
@@ -541,6 +547,45 @@ def stops_map():
     return _stops_map()
 
 
+# ---------------------------------------------------------------- ride times from the ETA Calculator
+# Trip times use the Transport Stack ETA Calculator's ride time for each bus leg. It is asked once
+# per leg (in parallel, cached for 15 minutes); a leg it doesn't answer for in time, or answers
+# with another route, keeps the time from bus GPS. Its answer is kept as a ratio to our time for
+# that leg, so the same leg at a nearby departure time scales the same way.
+ETA_POOL = ThreadPoolExecutor(max_workers=12)
+ETA_BUDGET_S = 7.0
+
+
+def eta_ratios(jobs: dict, d: int) -> dict:
+    """jobs: {key: (rid, i, j, minute the bus leaves)}. Returns {key: ETA minutes / our minutes}
+    for the legs the ETA Calculator answered in time on the same route."""
+    if not ETA.on or not jobs:
+        return {}
+    futs = {}
+    for key, (rid, i, j, m) in jobs.items():
+        pa, pb = TRAVEL.point(rid, i), TRAVEL.point(rid, j)
+        if pa and pb:
+            futs[ETA_POOL.submit(ETA.leg, rid, pa, pb, int(m))] = (key, rid, i, j, m)
+    done, _ = _wait(futs, timeout=ETA_BUDGET_S)
+    out = {}
+    for f in done:
+        key, rid, i, j, m = futs[f]
+        r = f.result()
+        if r and r.get("minutes"):
+            ours = ride(rid, i, j, m, d)["minutes"]
+            if ours > 0.5:
+                out[key] = min(3.0, max(0.33, float(r["minutes"]) / ours))
+    return out
+
+
+def leg_jobs(opts: list[dict]) -> dict:
+    jobs = {}
+    for o in opts:
+        for leg, k in zip(o["legs"], o["_key"]):
+            jobs.setdefault(tuple(k), (*k, m2s(leg["depart"])))
+    return jobs
+
+
 def place_starts(place: tuple, opts: list[dict]) -> list[dict]:
     """The stops near a place, each with the quickest trip from it (None when no bus there goes to
     the destination), so the rider can see why one was picked and choose another."""
@@ -609,9 +654,17 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
             c2 = candidate_options(place_a, b)
             pool = [evaluate(o, minute, d, place_a, b) for o in ([o for o in c2 if is_reliable(o)] or c2)]
         starts = place_starts(place_a, pool)
+    pool = pool if is_place(a) else []
     direct = sorted([o for o in opts if o["transfers"] == 0], key=lambda o: o["minutes"])[:4]
     changes = sorted([o for o in opts if o["transfers"] > 0], key=lambda o: o["minutes"])
     opts = direct + changes[: max(0, 8 - len(direct))]
+    ratios = eta_ratios(leg_jobs(opts), d)
+    if ratios:                            # the trips shown, timed with the ETA Calculator's ride times
+        opts = [evaluate(o["_key"], minute, d, a, b, live_eta=(lives[o["_key"]] or {}).get("eta"), eta=ratios)
+                | {"_key": o["_key"]} for o in opts]
+        if starts is not None:            # and the nearby-stop list agrees with the cards
+            shown = {o["legs"][0]["board_key"] for o in opts}
+            starts = place_starts(place_a, opts + [o for o in pool if o["legs"][0]["board_key"] not in shown])
     for o in opts:
         # routes with few e-tickets look emptier than they are: never let them win on comfort
         o["score"] = (o["minutes"] * (1 + 0.6 * o["crowd"] / 100) + 15 * o["transfers"]
@@ -635,7 +688,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     for off in range(-60, 121, 30):
         m2 = minute + off
         if 300 <= m2 % 1440 <= 1380:
-            e = evaluate(best["_key"], m2, d, a, b)
+            e = evaluate(best["_key"], m2, d, a, b, eta=ratios)
             times.append(dict(depart=fmt(m2), offset=off, crowd=e["crowd"], minutes=e["minutes"], level=e["level"]))
     better = min(times, key=lambda x: (x["crowd"], abs(x["offset"]))) if times else None
     tip = None
@@ -825,13 +878,22 @@ def besttime(origin: str = Query(..., alias="from"), dest: str = Query(..., alia
     cands = ([o for o in cands if is_reliable(o)] or cands)[:16]
     if not cands:
         return dict(origin=place_name(a), destination=place_name(b), day=day, slots=[])
-    slots = []
+    slots, picks = [], []
     for m in range(330, 1381, 30):           # 5:30 am to 11:00 pm
-        opts = [evaluate(o, m, d, a, b) for o in cands]
+        opts = [evaluate(o, m, d, a, b) | {"_key": o} for o in cands]
         for o in opts:
             o["score"] = (o["minutes"] * (1 + 0.6 * o["crowd"] / 100) + 15 * o["transfers"]
                           + (25 if o["confidence"] == "low" else 0))
-        o = min(opts, key=lambda x: x["score"])
+        picks.append((m, min(opts, key=lambda x: x["score"])))
+    # trip times from the ETA Calculator: each chosen trip's legs asked at a morning, midday and
+    # evening time, and every half hour scaled by the nearest of the three
+    anchors = (510, 810, 1110)
+    got = eta_ratios({(tuple(k), an): (*k, an) for _, o in picks for k in o["_key"] for an in anchors}, d)
+    by_anchor = {an: {k: v for (k, a2), v in got.items() if a2 == an} for an in anchors}
+    for m, o in picks:
+        r = by_anchor[min(anchors, key=lambda an: abs(an - m))]
+        if r:
+            o = evaluate(o["_key"], m, d, a, b, eta=r)
         slots.append(dict(depart=fmt(m), crowd=o["crowd"], minutes=o["minutes"], level=o["level"],
                           routes=[l["route"]["number"] for l in o["legs"]], seat_chance=o["seat_chance"],
                           fare=o["fare"]))
