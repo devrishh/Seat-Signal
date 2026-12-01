@@ -811,3 +811,5 @@ html[lang="hi"] h1, html[lang="hi"] h2, html[lang="hi"] .t-title { line-height: 
 .start-chip.on b { color: var(--brand); }
 .start-chip:active { transform: scale(0.97); }
 @media (hover: hover) and (pointer: fine) { .start-chip:not(.on):hover { background: var(--row-hover); } }
+
+.kv-note { margin: 0; padding: 10px 0 12px; border-bottom: 1px solid var(--line); }
