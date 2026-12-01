@@ -252,7 +252,8 @@ def leg_out(rid, i, j, minute, d) -> dict:
     r = ROUTES[rid]
     x = ride(rid, i, j, minute, d)
     rr = ride_range(rid, x["minutes"], minute) if x["time_source"] != "estimate" else None
-    return dict(route=route_label(rid), board=STOPS[r["stops"][i]]["name"],
+    return dict(route=route_label(rid), board=STOPS[r["stops"][i]]["name"], board_key=r["stops"][i],
+                alight_key=r["stops"][j],
                 alight=STOPS[r["stops"][j]]["name"], stops=j - i,
                 depart=fmt(minute), arrive=fmt(minute + x["minutes"]),
                 minutes=round(x["minutes"]), crowd=round(x["crowd"]), peak=round(x["peak"]),
@@ -301,8 +302,8 @@ def evaluate(option: tuple, minute: float, d: int, a: str | None = None, b: str 
                 ride_range=None if any(l["ride_range"] is None for l in legs) else
                 [sum(l["ride_range"][0] for l in legs), sum(l["ride_range"][1] for l in legs),
                  sum(l["ride_range"][2] for l in legs)],
-                walk_start_m=round((TRAVEL.walk_km(a, board_key) or 0) * 1000, -1) if walk_start else 0,
-                walk_end_m=round((TRAVEL.walk_km(alight_key, b) or 0) * 1000, -1) if walk_end else 0,
+                walk_start_m=round((walk_km(a, board_key) or 0) * 1000, -1) if walk_start else 0,
+                walk_end_m=round((walk_km(alight_key, b) or 0) * 1000, -1) if walk_end else 0,
                 confidence="low" if any(l["route"]["low_data"] for l in legs) else "high")
 
 
@@ -339,16 +340,85 @@ def _near_index():
 NEAR = _near_index()
 
 
-def walk_min(a: str, b: str) -> int:
-    """Minutes on foot between two stops (0 for two names at one spot)."""
+# A trip can also start or end at a place that isn't a stop: the rider's GPS position, or a
+# searched address. It arrives as "@lat,lon" (optionally "@lat,lon~Label") and is kept as the
+# tuple ("@", lat, lon, label). Planning then tries every stop within a walk of it, with the
+# walk from the place itself, so the stop it picks is the one that gives the best trip.
+PLACE_KM = 1.0            # stops this close to a place are tried
+PLACE_KM_FAR = 2.5        # when nothing is that close, the few nearest stops up to this far
+PLACE_MAX = 16            # at most this many stops around a place
+DELHI_BOX = (28.20, 29.05, 76.70, 77.65)
+_PT_KEYS = [k for k in TRAVEL.pts if k in STOP_ROUTES]
+_PT_ARR = np.array([TRAVEL.pts[k] for k in _PT_KEYS], float)
+
+
+def _hav_km(la1, lo1, la2, lo2) -> float:
+    r = np.pi / 180
+    h = np.sin((la2 - la1) * r / 2) ** 2 + np.cos(la1 * r) * np.cos(la2 * r) * np.sin((lo2 - lo1) * r / 2) ** 2
+    return 2 * 6371 * np.arcsin(np.sqrt(h))
+
+
+def is_place(x) -> bool:
+    return isinstance(x, tuple)
+
+
+def coords(x):
+    return (x[1], x[2]) if is_place(x) else TRAVEL.pts.get(x)
+
+
+def walk_km(a, b):
+    """Straight-line km between two stops or places, if both have one clear location."""
+    if not is_place(a) and not is_place(b):
+        return TRAVEL.walk_km(a, b)
+    pa, pb = coords(a), coords(b)
+    return None if pa is None or pb is None else float(_hav_km(*pa, *pb))
+
+
+def walk_min(a, b) -> int:
+    """Minutes on foot between two stops or places (0 for two names at one spot)."""
     if a == b:
         return 0
-    km = TRAVEL.walk_km(a, b)
+    km = walk_km(a, b)
     return 0 if km is None or km < 0.03 else max(1, round(km * WALK_MIN_PER_KM))
 
 
-def around(key: str, km: float = WALK_KM) -> list[str]:
+def stops_near(place: tuple) -> list[tuple[str, float]]:
+    """(stop, km) for the stops worth trying from a place, nearest first. A place can carry a
+    fifth item, a stop the rider chose to start from instead: then only that stop."""
+    if len(place) > 4:
+        k = place[4]
+        return [(k, float(_hav_km(place[1], place[2], *TRAVEL.pts[k])))] if k in TRAVEL.pts else []
+    km = _hav_km(place[1], place[2], _PT_ARR[:, 0], _PT_ARR[:, 1])
+    order = np.argsort(km)
+    close = [(_PT_KEYS[i], float(km[i])) for i in order[:PLACE_MAX] if km[i] <= PLACE_KM]
+    return close or [(_PT_KEYS[i], float(km[i])) for i in order[:3] if km[i] <= PLACE_KM_FAR]
+
+
+def around(key, km: float = WALK_KM) -> list[str]:
+    if is_place(key):
+        return [k for k, _ in stops_near(key)]
     return [key] + [k for k, d in NEAR.get(key, ()) if d <= km]
+
+
+def place_name(x) -> str:
+    return (x[3] or "Your location") if is_place(x) else STOPS[x]["name"]
+
+
+def find_place(key: str):
+    """A stop key, or "@lat,lon[~label]" for a place."""
+    if key.startswith("@"):
+        body, _, label = key[1:].partition("~")
+        try:
+            la, lo = (float(v) for v in body.split(",")[:2])
+        except ValueError:
+            raise HTTPException(400, "A place must be @latitude,longitude")
+        if not (DELHI_BOX[0] <= la <= DELHI_BOX[1] and DELHI_BOX[2] <= lo <= DELHI_BOX[3]):
+            raise HTTPException(400, "That place is outside Delhi's bus network")
+        place = ("@", round(la, 5), round(lo, 5), label.strip()[:80] or None)
+        if not stops_near(place):
+            raise HTTPException(404, "No bus stop within 2.5 km of that place")
+        return place
+    return find_stop(key)
 
 
 def find_stop(key: str) -> str:
@@ -361,7 +431,7 @@ def find_stop(key: str) -> str:
 
 
 @lru_cache(maxsize=4096)
-def candidate_options(a: str, b: str) -> list[tuple]:
+def candidate_options(a, b) -> list[tuple]:
     """Bus journeys from stop a to stop b, direct or with one change. Boarding, getting off and
     changing can happen at any stop within a short walk (see `around`)."""
     starts, ends = around(a), around(b)
@@ -471,10 +541,35 @@ def stops_map():
     return _stops_map()
 
 
+def place_starts(place: tuple, opts: list[dict]) -> list[dict]:
+    """The stops near a place, each with the quickest trip from it (None when no bus there goes to
+    the destination), so the rider can see why one was picked and choose another."""
+    quickest: dict[str, int] = {}
+    for o in opts:
+        k = o["legs"][0]["board_key"]
+        quickest[k] = min(quickest.get(k, 10 ** 6), o["minutes"])
+    out, seen = [], set()
+    for k, km in stops_near(place):
+        name = STOPS[k]["name"]
+        if name in seen:
+            continue
+        seen.add(name)
+        out.append(dict(key=k, name=name, walk_m=int(round(km * 1000, -1)), walk=walk_min(place, k),
+                        minutes=quickest.get(k)))
+    return out[:6]
+
+
 @app.get("/api/plan")
 def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="to"),
-         time: str | None = None, day: str | None = None, prefer: str = "balanced"):
-    a, b = find_stop(origin), find_stop(dest)
+         time: str | None = None, day: str | None = None, prefer: str = "balanced",
+         start: str | None = None):
+    """from/to: a stop key or a place ("@lat,lon~Name"). start: from a place, use this stop."""
+    a, b = find_place(origin), find_place(dest)
+    place_a = a
+    if is_place(a) and start:
+        k = find_stop(start)
+        if k in TRAVEL.pts and k in STOP_ROUTES:
+            a = a[:4] + (k,)
     if a == b:
         raise HTTPException(400, "Origin and destination are the same stop")
     day = day or default_day()
@@ -485,14 +580,14 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     if is_now(minute, d):                 # "now" arrives as the half hour the app is showing: use the real minute
         _n = datetime.now(IST)
         minute = _n.hour * 60 + _n.minute
-    near = TRAVEL.walk_km(a, b)
+    near = walk_km(a, b)
     if near is not None and near <= 0.4:
-        return dict(origin=STOPS[a]["name"], destination=STOPS[b]["name"], options=[], day=day,
+        return dict(origin=place_name(a), destination=place_name(b), options=[], day=day,
                     depart=fmt(minute), walk_m=round(near * 1000, -1),
                     message=f"These stops are about {round(near * 1000, -1):.0f} m apart. It's quicker to walk.")
     cands = candidate_options(a, b)
     if not cands:
-        return dict(origin=STOPS[a]["name"], destination=STOPS[b]["name"], options=[], day=day,
+        return dict(origin=place_name(a), destination=place_name(b), options=[], day=day,
                     depart=fmt(minute),
                     message="No direct or one-change bus journey found in the ticket data.")
     # Routes with under 600 e-tickets, and rings whose stop order is unclear, can give absurd
@@ -506,6 +601,14 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     opts = [evaluate(o, minute, d, a, b, live_eta=(lives[o] or {}).get("eta")) | {"_key": o} for o in cands]
     # a 'ride' of no distance (two names for one terminal) is not a real option
     opts = [o for o in opts if all(l["km"] is None or l["km"] >= 0.1 for l in o["legs"])] or opts
+    starts = None
+    if is_place(a):                      # every stop near the place, timed as if chosen, so any can be picked
+        if a is place_a:
+            pool = opts
+        else:
+            c2 = candidate_options(place_a, b)
+            pool = [evaluate(o, minute, d, place_a, b) for o in ([o for o in c2 if is_reliable(o)] or c2)]
+        starts = place_starts(place_a, pool)
     direct = sorted([o for o in opts if o["transfers"] == 0], key=lambda o: o["minutes"])[:4]
     changes = sorted([o for o in opts if o["transfers"] > 0], key=lambda o: o["minutes"])
     opts = direct + changes[: max(0, 8 - len(direct))]
@@ -550,7 +653,11 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
         o["leg_keys"] = ";".join(f"{rid},{i},{j}" for rid, i, j in o["_key"])
         o.pop("_key", None)
         o.pop("score", None)
-    return dict(origin=STOPS[a]["name"], destination=STOPS[b]["name"], depart=fmt(minute), day=day,
+    return dict(origin=place_name(a), destination=place_name(b), depart=fmt(minute), day=day,
+                origin_point=[a[1], a[2]] if is_place(a) else None,
+                destination_point=[b[1], b[2]] if is_place(b) else None,
+                starts=starts, best_start=(best["legs"][0]["board_key"] if is_place(a) else None),
+                start=a[4] if is_place(a) and len(a) > 4 else None,
                 options=opts, departure_curve=times, tip=tip,
                 hidden_low_data=hidden_low_data, only_low_data=only_low_data,
                 note="Crowding from October 2026 e-tickets. Ride times from how long buses really took between "
@@ -708,7 +815,7 @@ def stop(key: str, time: str | None = None, day: str | None = None):
 
 @app.get("/api/besttime")
 def besttime(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="to"), day: str | None = None):
-    a, b = find_stop(origin), find_stop(dest)
+    a, b = find_place(origin), find_place(dest)
     if a == b:
         raise HTTPException(400, "Origin and destination are the same stop")
     day = day or default_day()
@@ -716,7 +823,7 @@ def besttime(origin: str = Query(..., alias="from"), dest: str = Query(..., alia
     cands = candidate_options(a, b)
     cands = ([o for o in cands if is_reliable(o)] or cands)[:16]
     if not cands:
-        return dict(origin=STOPS[a]["name"], destination=STOPS[b]["name"], day=day, slots=[])
+        return dict(origin=place_name(a), destination=place_name(b), day=day, slots=[])
     slots = []
     for m in range(330, 1381, 30):           # 5:30 am to 11:00 pm
         opts = [evaluate(o, m, d, a, b) for o in cands]
@@ -730,7 +837,7 @@ def besttime(origin: str = Query(..., alias="from"), dest: str = Query(..., alia
     day_part = [s for s in slots if 360 <= m2s(s["depart"]) <= 1320]
     best = min(day_part, key=lambda s: (s["crowd"], s["minutes"]))
     worst = max(day_part, key=lambda s: s["crowd"])
-    return dict(origin=STOPS[a]["name"], destination=STOPS[b]["name"], day=day, slots=slots,
+    return dict(origin=place_name(a), destination=place_name(b), day=day, slots=slots,
                 best=best, worst=worst)
 
 

@@ -40,6 +40,18 @@
     "When are you travelling?": "आप कब यात्रा कर रहे हैं?",
     "Seat Signal follows the current time by default. Choose another day or time to plan ahead.": "Seat Signal अपने-आप मौजूदा समय दिखाता है। पहले से प्लान करने के लिए कोई और दिन या समय चुनें।",
     "Mon": "सोम", "Tue": "मंगल", "Wed": "बुध", "Thu": "गुरु", "Fri": "शुक्र", "Sat": "शनि", "Sun": "रवि",
+    "Use my current location": "मेरी मौजूदा जगह से", "We'll pick the stop near you that gives the best trip": "हम आपके पास का वह स्टॉप चुनेंगे जिससे यात्रा सबसे अच्छी हो",
+    "Bus stops": "बस स्टॉप", "Places": "जगहें", "Places © OpenStreetMap contributors": "जगहें © OpenStreetMap योगदानकर्ता",
+    "Stop, place or your location": "स्टॉप, जगह या आपकी लोकेशन", "Stop or place": "स्टॉप या जगह", "Place": "जगह",
+    "Your location": "आपकी जगह", "Finding you…": "आपको ढूँढ रहे हैं…", "Location blocked": "लोकेशन बंद है",
+    "Starting from the stop you chose": "आपके चुने स्टॉप से शुरू",
+    "You can also tap any stop on the map and choose \"Start here\".": "नक्शे पर किसी भी स्टॉप पर टैप करके \"यहाँ से शुरू\" भी चुन सकते हैं।",
+    "Location is blocked for this site. Type a place or stop instead.": "इस साइट के लिए लोकेशन बंद है। कोई जगह या स्टॉप लिखें।",
+    "Couldn't find your location. Type a place or stop instead.": "आपकी लोकेशन नहीं मिली। कोई जगह या स्टॉप लिखें।",
+    "This browser can't share its location. Type a place or stop instead.": "यह ब्राउज़र लोकेशन नहीं दे सकता। कोई जगह या स्टॉप लिखें।",
+    "No stop or place by that name. Try part of it, such as \"Saket\".": "इस नाम का कोई स्टॉप या जगह नहीं मिली। नाम का कुछ हिस्सा लिखें, जैसे \"Saket\"।",
+    "Choose a different place from where you start.": "शुरू की जगह से अलग जगह चुनें।",
+    "Choose where you are starting from.": "चुनें कि आप कहाँ से शुरू कर रहे हैं।", "Choose where you are going.": "चुनें कि आप कहाँ जा रहे हैं।",
     "Day": "दिन", "Weekday": "कार्यदिवस", "Saturday": "शनिवार", "Sunday or holiday": "रविवार या छुट्टी", "Leaving at": "निकलने का समय",
     "Cancel": "रद्द करें", "Use this time": "यह समय चुनें", "Go back to live time": "लाइव समय पर लौटें", "Departure time": "निकलने का समय",
     "Back to live time": "लाइव समय पर लौटें",
@@ -176,6 +188,10 @@
     [/^Buses are busy (right now|on .+), so you may have to stand for part of the way\.$/, (m) => `${whenHi(m[1])} बसों में भीड़ है, कुछ रास्ता खड़े होकर जाना पड़ सकता है।`],
     [/^Buses are packed (right now|on .+)\. Expect to stand, or check a calmer time to travel\.$/, (m) => `${whenHi(m[1])} बसें खचाखच भरी हैं। खड़े होकर जाना होगा, या कोई शांत समय देखें।`],
     [/^Good (morning|afternoon|evening)\. (.+)$/, (m) => `${({ morning: "सुप्रभात।", afternoon: "नमस्कार।", evening: "शुभ संध्या।" })[m[1]]} ${tr1(m[2]) ?? m[2]}`],
+    [/^Starting from the best stop near (.+)$/, (m) => m[1] === "you" ? "आपके पास के सबसे अच्छे स्टॉप से शुरू" : `${m[1]} के पास के सबसे अच्छे स्टॉप से शुरू`],
+    [/^Or start from another stop near (.+)$/, (m) => m[1] === "you" ? "या अपने पास के किसी और स्टॉप से शुरू करें" : `या ${m[1]} के पास के किसी और स्टॉप से शुरू करें`],
+    [/^([\d.]+) km away · trip (\d+) min( · best)?$/, (m) => `${m[1]} km दूर · यात्रा ${m[2]} मिनट${m[3] ? " · सबसे अच्छा" : ""}`],
+    [/^(.+), ([\d.]+) km from (you|.+)\.(?: (\d+) nearer stops? (?:has|have) no bus to (.+)\.)?$/, (m) => `${m[1]}, ${m[3] === "you" ? "आपसे" : `${m[3]} से`} ${m[2]} km दूर।${m[4] ? ` ${m[4]} नज़दीकी स्टॉप से ${m[5]} की कोई बस नहीं।` : ""}`],
     [/^Busiest at (.+)\.$/, (m) => `सबसे ज़्यादा भीड़ ${m[1]} पर।`],
     [/^(Calmer|Busier) than half an hour before\. Busiest at (.+)\.$/, (m) => `आधे घंटे पहले से ${m[1] === "Calmer" ? "कम" : "ज़्यादा"} भीड़। सबसे ज़्यादा भीड़ ${m[2]} पर।`],
     [/^About as busy as half an hour before\. Busiest at (.+)\.$/, (m) => `आधे घंटे पहले जितनी ही भीड़। सबसे ज़्यादा भीड़ ${m[1]} पर।`],
@@ -331,7 +347,9 @@
         else if (n.nodeType === 1 && origAttr.has(n)) { for (const [a, v] of Object.entries(origAttr.get(n))) n.setAttribute(a, v); origAttr.delete(n); }
       }
     }
-    document.querySelectorAll("[data-lang]").forEach((b) => { b.textContent = on ? "English" : "हिंदी"; b.setAttribute("aria-label", on ? "Switch to English" : "हिंदी में देखें"); b.setAttribute("lang", on ? "en" : "hi"); });
+    document.querySelectorAll("[data-lang]").forEach((b) => {
+      const short = b.classList.contains("lang-btn");                // the top-bar button: two letters
+      b.textContent = on ? (short ? "EN" : "English") : (short ? "हि" : "हिंदी"); b.setAttribute("aria-label", on ? "Switch to English" : "हिंदी में देखें"); b.setAttribute("lang", on ? "en" : "hi"); });
   }
   const saved = (() => { try { return JSON.parse(localStorage.getItem("ss-lang")); } catch { return null; } })();
   on = saved ? saved === "hi" : (navigator.language || "").toLowerCase().startsWith("hi");

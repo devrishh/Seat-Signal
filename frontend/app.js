@@ -67,6 +67,8 @@ const IC = {
   chart: `<svg viewBox="0 0 24 24"><path d="M6 20v-6"/><path d="M12 20V4"/><path d="M18 20V10"/></svg>`,
   info: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.5"/></svg>`,
   alert: `<svg viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17v.5"/></svg>`,
+  locate: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22"/></svg>`,
+  place: `<svg viewBox="0 0 24 24"><path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/></svg>`,
   walk: `<svg viewBox="0 0 24 24"><circle cx="13" cy="4" r="1.8"/><path d="M10 21l2-6 3 3v3M9 12l2-4 4 1 2 3M12 15l-1-5"/></svg>`,
   search: `<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>`,
   dot: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>`,
@@ -211,34 +213,101 @@ const routeRow = (r, sub) => `<a class="row" href="#/route/${enc(r.id)}" style="
   <span class="row-main"><b>Towards ${esc(r.towards)}</b><small>${sub ?? `${r.ac ? "AC" : "Non-AC"} · route ${esc(routeName(r.number))}`}</small></span>
   <span class="row-value"><b class="tnum">${r.crowd}</b>${pill(r.level)}</span>${chev}</a>`;
 
-/* ---------- stop search (autocomplete) ---------- */
-function autocomplete(input, onPick) {
+/* ---------- stop and place search (autocomplete) ----------
+   A trip can start or end at a stop, at the rider's GPS position, or at any searched place
+   (an address or landmark, from OpenStreetMap via Photon). A place travels as the key
+   "@lat,lon~Name"; the planner tries every stop within a walk of it and picks the one that
+   gives the best trip. */
+const PHOTON = "https://photon.komoot.io/api/";
+const isPlace = (key) => typeof key === "string" && key.startsWith("@");
+const placeKey = (la, lo, name) => `@${(+la).toFixed(5)},${(+lo).toFixed(5)}~${name}`;
+const placeLabel = (key) => key.split("~")[1] || "Your location";
+async function searchPlaces(q, signal) {
+  const u = `${PHOTON}?q=${enc(q)}&limit=6&lang=en&bbox=76.84,28.40,77.35,28.88&lat=28.62&lon=77.21`;
+  const r = await fetch(u, { signal }); if (!r.ok) return [];
+  const seen = new Set();
+  return ((await r.json()).features || []).map((f) => {
+    const p = f.properties || {}, [lo, la] = f.geometry?.coordinates || [];
+    const name = p.name || [p.housenumber, p.street].filter(Boolean).join(" ");
+    const sub = [p.street !== name ? p.street : null, p.district || p.locality, p.city].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(", ");
+    return name && la && !/^duplicate of/i.test(name) ? { kind: "place", key: placeKey(la, lo, name), name, sub: sub || "Place" } : null;
+  }).filter((x) => x && !seen.has(x.name + x.sub) && seen.add(x.name + x.sub));
+}
+function myLocation() {
+  return new Promise((ok, no) => {
+    if (!navigator.geolocation) return no(new Error("This browser can't share its location. Type a place or stop instead."));
+    navigator.geolocation.getCurrentPosition((pos) => ok(pos.coords),
+      (e) => no(new Error(e.code === 1 ? "Location is blocked for this site. Type a place or stop instead." : "Couldn't find your location. Type a place or stop instead.")),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+  });
+}
+function autocomplete(input, onPick, { gps = false } = {}) {
   const fieldEl = input.closest(".field"), inputEl = input.closest(".input");
   const box = document.createElement("div"); box.className = "suggest card"; box.setAttribute("role", "listbox");
   box.id = `${input.id}-list`; box.setAttribute("aria-label", "Matching stops"); inputEl.appendChild(box);
   input.setAttribute("role", "combobox"); input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-controls", box.id); input.setAttribute("aria-expanded", "false");
-  let items = [], hl = 0, timer;
+  const GPS = { kind: "gps", name: "Use my current location", sub: "We'll pick the stop near you that gives the best trip" };
+  let stops = [], places = [], items = [], hl = 0, timer, ctl, quiet = false;
   const close = () => { box.classList.remove("show"); input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
-  const pick = (s) => { input.value = s.name; input.dataset.key = s.key; fieldEl.classList.remove("error"); close(); onPick?.(s); };
+  const pick = async (s) => {
+    close(); fieldEl.classList.remove("error");
+    if (s.kind === "gps") {
+      const before = input.value; input.value = "Finding you…"; delete input.dataset.key;
+      try {
+        const c = await myLocation();
+        s = { key: placeKey(c.latitude, c.longitude, "Your location"), name: "Your location" };
+      } catch (e) { input.value = before; quiet = true; fieldError(input, e.message); return; }
+    }
+    input.value = s.name; input.dataset.key = s.key; onPick?.(s);
+  };
+  const row = (s, i) => {
+    const icon = s.kind === "gps" ? IC.locate : s.kind === "place" ? IC.place : IC.pin;
+    const sub = s.kind ? s.sub : `${plural(s.routes, "route")} · ${inr(s.volume)} trips in October`;
+    return `<button type="button" role="option" id="${box.id}-${i}" aria-selected="${i === hl}" tabindex="-1" class="row ${i === hl ? "hl" : ""}${s.kind === "gps" ? " gps" : ""}" data-i="${i}"><span class="pin">${icon}</span><span class="row-main"><b>${esc(s.name)}</b><small>${esc(sub)}</small></span></button>`;
+  };
   const draw = () => {
-    box.innerHTML = items.length ? items.map((s, i) => `<button type="button" role="option" id="${box.id}-${i}" aria-selected="${i === hl}" tabindex="-1" class="row ${i === hl ? "hl" : ""}" data-i="${i}"><span class="pin">${IC.pin}</span><span class="row-main"><b>${esc(s.name)}</b><small>${plural(s.routes, "route")} · ${inr(s.volume)} trips in October</small></span></button>`).join("")
-      : `<div class="row-empty">No stop by that name. Try part of it, such as "Saket".</div>`;
+    const q = input.value.trim();
+    const top = gps ? [GPS] : [];
+    items = [...top, ...stops, ...places];
+    if (!items.length && !q) return close();
+    hl = Math.max(0, Math.min(hl, items.length - 1));
+    const group = (t) => `<div class="suggest-group t-caption">${t}</div>`;
+    const o = top.length;
+    box.innerHTML = top.map(row).join("")
+      + (stops.length ? group("Bus stops") + stops.map((s, i) => row(s, i + o)).join("") : "")
+      + (places.length ? group("Places") + places.map((s, i) => row(s, i + o + stops.length)).join("") + `<div class="suggest-credit t-caption">Places © OpenStreetMap contributors</div>` : "")
+      + (q && !stops.length && !places.length ? `<div class="row-empty">No stop or place by that name. Try part of it, such as "Saket".</div>` : "");
     $$("[data-i]", box).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); pick(items[+b.dataset.i]); }));
     box.classList.add("show"); input.setAttribute("aria-expanded", "true");
     if (items.length) input.setAttribute("aria-activedescendant", `${box.id}-${hl}`); else input.removeAttribute("aria-activedescendant");
   };
-  input.addEventListener("input", () => {
-    delete input.dataset.key; clearTimeout(timer);
-    if (!input.value.trim()) return close();
-    timer = setTimeout(async () => { try { items = await api(`/api/stops?q=${enc(input.value)}`); hl = 0; draw(); } catch { close(); } }, 140);
+  const lookup = () => {
+    clearTimeout(timer); ctl?.abort();
+    const q = input.value.trim();
+    if (!q) { stops = []; places = []; hl = 0; return draw(); }
+    timer = setTimeout(async () => {
+      ctl = new AbortController(); const mine = ctl;
+      try { stops = await api(`/api/stops?q=${enc(q)}&limit=6`); } catch { stops = []; }
+      if (mine.signal.aborted) return;
+      places = []; hl = stops.length && gps ? 1 : 0; draw();
+      if (q.length >= 3) {
+        try { places = await searchPlaces(q, mine.signal); } catch { places = []; }
+        if (!mine.signal.aborted && input.value.trim() === q) { if (!stops.length && places.length) hl = gps ? 1 : 0; draw(); }
+      }
+    }, 160);
+  };
+  input.addEventListener("input", () => { delete input.dataset.key; lookup(); });
+  input.addEventListener("focus", () => {
+    if (quiet) { quiet = false; return; }                       // focus from an error message: let it be read
+    if (!input.value.trim() || isPlace(input.dataset.key)) { stops = []; places = []; hl = 0; draw(); }
   });
   input.addEventListener("blur", () => setTimeout(close, 120));
   input.addEventListener("keydown", (e) => {
     if (!box.classList.contains("show")) return;
     if (e.key === "ArrowDown") { hl = Math.min(items.length - 1, hl + 1); draw(); e.preventDefault(); }
     if (e.key === "ArrowUp") { hl = Math.max(0, hl - 1); draw(); e.preventDefault(); }
-    if (e.key === "Enter" && items[hl]) { pick(items[hl]); e.preventDefault(); e.stopPropagation(); }
+    if (e.key === "Enter" && items[hl] && input.value.trim()) { pick(items[hl]); e.preventDefault(); e.stopPropagation(); }
     if (e.key === "Escape") close();
   });
 }
@@ -246,23 +315,24 @@ function autocomplete(input, onPick) {
 async function stopFromInput(input) {
   if (input.dataset.key) return { key: input.dataset.key, name: input.value };
   if (!input.value.trim()) return null;
-  const [s] = await api(`/api/stops?q=${enc(input.value)}&limit=1`);
+  let [s] = await api(`/api/stops?q=${enc(input.value)}&limit=1`);
+  if (!s) { try { [s] = await searchPlaces(input.value.trim()); } catch {} }     // no stop by that name: the best matching place
   if (s) { input.value = s.name; input.dataset.key = s.key; }
   return s || null;
 }
 function setStop(input, s) { if (s) { input.value = s.name; input.dataset.key = s.key; } }
-async function stopByKey(key) { if (!key) return null; const [s] = await api(`/api/stops?q=${enc(key)}&limit=1`); return s?.key === key ? s : s || null; }
+async function stopByKey(key) { if (!key) return null; if (isPlace(key)) return { key, name: placeLabel(key) }; const [s] = await api(`/api/stops?q=${enc(key)}&limit=1`); return s?.key === key ? s : s || null; }
 function fieldError(input, msg) { const f = input.closest(".field"); f.classList.add("error"); f.querySelector(".hint").textContent = msg; input.focus(); }
 
 /* form with From / Swap / To used on Home, Plan and Best time */
 function odForm({ prefix, from, to }) {
-  return `${field(`${prefix}-from`, "From", "Search a stop", IC.dot, "next")}
+  return `${field(`${prefix}-from`, "From", "Stop, place or your location", IC.dot, "next")}
     <button type="button" class="swap quiet t-small-strong" id="${prefix}-swap">${IC.swap}Swap</button>
-    ${field(`${prefix}-to`, "To", "Search a stop", IC.pin)}`;
+    ${field(`${prefix}-to`, "To", "Stop or place", IC.pin)}`;
 }
 function wireOD(prefix, { from, to } = {}) {
   const fi = $(`#${prefix}-from`), ti = $(`#${prefix}-to`);
-  autocomplete(fi, () => !ti.dataset.key && ti.focus()); autocomplete(ti);
+  autocomplete(fi, () => !ti.dataset.key && ti.focus(), { gps: true }); autocomplete(ti);
   setStop(fi, from); setStop(ti, to);
   $(`#${prefix}-swap`).onclick = () => {
     const a = { v: fi.value, k: fi.dataset.key }, b = { v: ti.value, k: ti.dataset.key };
@@ -273,7 +343,7 @@ function wireOD(prefix, { from, to } = {}) {
     const [f, t] = [await stopFromInput(fi), await stopFromInput(ti)];
     if (!f) { fieldError(fi, "Choose where you are starting from."); return null; }
     if (!t) { fieldError(ti, "Choose where you are going."); return null; }
-    if (f.key === t.key) { fieldError(ti, "Choose a different stop from where you start."); return null; }
+    if (f.key === t.key) { fieldError(ti, "Choose a different place from where you start."); return null; }
     return { from: f, to: t };
   };
 }
@@ -606,6 +676,7 @@ const startHint = () => `<div class="card"><div class="state">${IC.plan.replace(
     .map(([a, b, t, s]) => `<a class="row" style="text-decoration:none;color:inherit" href="#/plan?from=${enc(a)}&to=${enc(b)}"><span class="row-main"><b>${t}</b><small>${s}</small></span>${chev}</a>`).join("")}</div>`;
 
 /* Plan map: pick From / To by tapping stops, "Near me", and the chosen trip drawn on top. */
+let lastPlan = null;
 let planMap = null, tripLayer = null, undoCtl = null, restoreFields = null, tripShown = -1, pendingUndo = null;
 function setupPlanMap() {
   planMap = makeMap($("#plan-map"));
@@ -625,22 +696,30 @@ function setupPlanMap() {
   };
   fitControl(planMap, "Show whole trip", () => (tripLayer.getLayers().length ? fitTo(planMap, tripLayer, 24) : planMap.setView(DELHI, 11)));
   stopsLayer(planMap, { pick: choose }).then((list) => {
-    $("#near-me").onclick = () => {
+    $("#near-me").onclick = async () => {
       const btn = $("#near-me");
-      if (!navigator.geolocation) { btn.textContent = "Location not available"; return; }
       btn.textContent = "Finding you…";
-      navigator.geolocation.getCurrentPosition((pos) => {
-        if (!alive(planMap)) return;
-        const { latitude: la, longitude: lo } = pos.coords;
-        const d = (s) => (s.lat - la) ** 2 + ((s.lon - lo) * Math.cos((la * Math.PI) / 180)) ** 2;
-        const near = list.reduce((a, b) => (d(b) < d(a) ? b : a));
-        btn.textContent = "Near me";
-        L.marker([la, lo], { icon: dotIcon("me"), interactive: false, keyboard: false }).addTo(planMap);   // "you are here"; taps pass through to stops
-        planMap.setView([near.lat, near.lon], 15);
-        if (!fi.dataset.key) setStop(fi, { key: near.key, name: near.name });
-      }, () => { btn.textContent = "Location blocked"; setTimeout(() => (btn.textContent = "Near me"), 2500); }, { enableHighAccuracy: true, timeout: 8000 });
+      let c;
+      try { c = await myLocation(); } catch (e) { btn.textContent = "Location blocked"; fieldError(fi, e.message); setTimeout(() => (btn.textContent = "Near me"), 2500); return; }
+      btn.textContent = "Near me";
+      if (!alive(planMap)) return;
+      const { latitude: la, longitude: lo } = c;
+      meMarker(planMap, la, lo);
+      planMap.setView([la, lo], 16);
+      // start the trip from where you are; the planner picks the stop near you that suits it best
+      if (!fi.dataset.key || isPlace(fi.dataset.key)) {
+        setStop(fi, { key: placeKey(la, lo, "Your location"), name: "Your location" });
+        fi.closest(".field").classList.remove("error");
+        if (ti.dataset.key) $("#plan-form").requestSubmit(); else ti.focus({ preventScroll: true });
+      }
     };
   }).catch(() => {});
+}
+/* "You are here": one marker per map, moved rather than stacked. Taps pass through to stops. */
+function meMarker(map, la, lo) {
+  if (map._me) map._me.setLatLng([la, lo]);
+  else map._me = L.marker([la, lo], { icon: dotIcon("me"), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(map);
+  return map._me;
 }
 /* An Undo button on the map after "Start here" / "Go here". It travels with the map. */
 function offerUndo(text, before, until = Date.now() + 15000) {
@@ -696,6 +775,16 @@ function showTripOnMap(o, i) {
     const next = o.legs[n + 1];
     if (next && b && next.shape.stops?.[0]) L.polyline([b, next.shape.stops[0]], { color: css("--muted"), tone: "--muted", weight: 2, dashArray: "2 5", interactive: false }).addTo(tripLayer);
   });
+  const walkLine = (pt, to) => pt && to && L.polyline([pt, to], { color: css("--muted"), tone: "--muted", weight: 2.5, dashArray: "2 6", interactive: false }).addTo(tripLayer);
+  if (lastPlan?.origin_point) {
+    L.marker(lastPlan.origin_point, { icon: dotIcon("me"), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(tripLayer);
+    walkLine(lastPlan.origin_point, o.legs[0].shape.stops?.[0]);
+  }
+  if (lastPlan?.destination_point) {
+    const st = o.legs[o.legs.length - 1].shape.stops;
+    L.marker(lastPlan.destination_point, { icon: dotIcon("end"), keyboard: false, zIndexOffset: 800 }).bindTooltip(esc(lastPlan.destination), { direction: "auto", offset: [0, -9] }).addTo(tripLayer);
+    walkLine(st?.[st.length - 1], lastPlan.destination_point);
+  }
   fitTo(planMap, tripLayer, 24);
   $("#plan-map-title").textContent = `Trip ${i + 1}: ${o.legs.map((l) => l.route.number).join(" then ")}`;
   const approx = o.legs.some((l) => l.shape.approx);
@@ -711,8 +800,10 @@ async function runPlan(from, to) {
   res.innerHTML = loading;
   if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spinner"></span>Finding buses`; }
   try {
-    const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}`);
+    const start = new URLSearchParams(location.hash.split("?")[1] || "").get("start");
+    const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}${start && isPlace(from) ? `&start=${enc(start)}` : ""}`);
     renderPlan(p, from, to);
+    wireStarts(p);
   } catch (e) { res.innerHTML = errorBox(e.message); }
   if (btn) { btn.disabled = false; btn.textContent = "Show buses"; }
 }
@@ -734,8 +825,35 @@ function stopsList(names, profile, keys, id, skip = []) {
 }
 const stopsKey = () => `<div class="stops-key t-caption">${LEVELS.map((l) => `<span><i style="background:${css(FILL[l])}"></i>${l}</span>`).join("")}</div>`;
 
+/* From a place (your location or a searched address): which stop the trip starts at, and the
+   other stops a walk away, each with its own best trip time, to pick from. */
+const km = (m) => (m < 1000 ? (m / 1000).toFixed(2) : (m / 1000).toFixed(1)).replace(/0$/, "").replace(/\.$/, "");
+function startsHTML(p) {
+  if (!p.starts?.length) return "";
+  const cur = p.start || p.best_start;
+  const usable = p.starts.filter((s) => s.minutes != null);
+  const curS = p.starts.find((s) => s.key === cur) || usable[0];
+  const none = p.starts.filter((s) => s.minutes == null && (!curS || s.walk_m < curS.walk_m)).length;
+  const chip = (s) => `<button type="button" class="start-chip${s.key === cur ? " on" : ""}" data-start="${esc(s.key)}" aria-pressed="${s.key === cur}">
+      <b>${esc(s.name)}</b><small>${km(s.walk_m)} km away · trip ${s.minutes} min${s.key === p.best_start ? " · best" : ""}</small></button>`;
+  const who = p.origin === "Your location" ? "you" : esc(p.origin);
+  return `<div class="card start-pick">
+    <div class="start-head">${IC.walk}<div><b class="t-strong">${p.start ? "Starting from the stop you chose" : "Starting from the best stop near " + who}</b>
+      <p class="t-small muted">${curS ? `${esc(curS.name)}, ${km(curS.walk_m)} km from ${who}.` : ""}${none ? ` ${plural(none, "nearer stop")} ${none === 1 ? "has" : "have"} no bus to ${esc(p.destination)}.` : ""}</p></div></div>
+    ${usable.length > 1 ? `<p class="t-small-strong start-label">Or start from another stop near ${who}</p><div class="start-chips">${usable.map(chip).join("")}</div>` : ""}
+    <p class="t-caption muted">You can also tap any stop on the map and choose "Start here".</p>
+  </div>`;
+}
+function wireStarts(p) {
+  $$("[data-start]").forEach((b) => (b.onclick = () => {
+    const [path, qs = ""] = location.hash.split("?"), sp = new URLSearchParams(qs);
+    if (b.dataset.start === p.best_start) sp.delete("start"); else sp.set("start", b.dataset.start);
+    location.hash = `${path}?${sp.toString()}`;
+  }));
+}
 function renderPlan(p, from, to) {
   const res = $("#results");
+  lastPlan = p;
   if (tripLayer && alive(planMap)) { tripShown = -1; placePlanMap(-1); clearRides(tripLayer); planMap.getPane("stops")?.classList.remove("faded"); $("#plan-map-title").textContent = "Pick stops on the map"; }
   if (!p.options.length) {
     res.innerHTML = p.walk_m
@@ -780,6 +898,7 @@ function renderPlan(p, from, to) {
     <p class="t-small muted bars-read">Tap a time to see how crowded it is.</p>
     <a class="link t-small-strong" href="#/best?from=${enc(from)}&to=${enc(to)}">See the whole day</a></div>` : "";
   res.innerHTML = `<div class="page" style="margin:0">
+    ${startsHTML(p)}
     ${p.tip ? notice("ok", "A calmer time to leave", esc(p.tip.text), IC.clock) : ""}
     <div class="section-title" style="margin-top:0!important"><h2 class="t-heading">${plural(p.options.length, "way")} to ${esc(p.destination)}</h2><span class="t-small muted">${DAYS[p.day]}, ${clock(toMin(p.depart))}</span></div>
     ${p.only_low_data ? notice("warn", "Few tickets on these routes", "Every bus between these stops has thin or unclear ticket data for October, so these times and crowding levels are rough.", IC.alert) : ""}

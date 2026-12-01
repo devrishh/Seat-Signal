@@ -140,6 +140,12 @@ modelled as Sunday-type days.
   it has taken to reach its current stop with how long buses usually take shows whether that
   bus is running slower or faster than usual; the card and map say so when the gap is 4
   minutes or more.
+- **Start or end anywhere.** From and To accept a bus stop, the rider's GPS position or any
+  searched place (addresses and landmarks from OpenStreetMap via Photon). For a place, every
+  stop within 1 km is tried (the nearest three up to 2.5 km if none is that close), with the walk
+  from the place itself added, so the stop picked is the one that gives the best trip, not just the
+  nearest one, which may have no bus to the destination. The results list the other stops near
+  the place with their own trip times, and any of them can be chosen instead.
 - **Hindi.** The whole interface can switch to Hindi from the top bar (or the "How we know"
   page). Stop and route names stay as they appear on DTC boards, since there is no official
   Hindi list of stop names. The choice is remembered, and a phone set to Hindi opens in Hindi.
