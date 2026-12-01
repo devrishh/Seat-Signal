@@ -656,6 +656,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     return dict(origin=place_name(a), destination=place_name(b), depart=fmt(minute), day=day,
                 origin_point=[a[1], a[2]] if is_place(a) else None,
                 destination_point=[b[1], b[2]] if is_place(b) else None,
+                origin_at=list(coords(a) or []) or None, destination_at=list(coords(b) or []) or None,
                 starts=starts, best_start=(best["legs"][0]["board_key"] if is_place(a) else None),
                 start=a[4] if is_place(a) and len(a) > 4 else None,
                 options=opts, departure_curve=times, tip=tip,

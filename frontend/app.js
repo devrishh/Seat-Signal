@@ -759,8 +759,37 @@ function placePlanMap(i) {
 }
 addEventListener("resize", () => { if (planMap && alive(planMap)) { placePlanMap(tripShown); planMap.invalidateSize(); } });
 
+/* Walking parts of a trip follow the streets: a foot route from OpenStreetMap (FOSSGIS's OSRM
+   server), drawn dotted. Until it arrives, or if it can't be had, a straight dotted line. */
+const FOOT = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/";
+const footCache = new Map();
+function footRoute(a, b) {
+  const k = [a[1], a[0], b[1], b[0]].map((x) => (+x).toFixed(5)).join(",");
+  if (!footCache.has(k)) {
+    footCache.set(k, fetch(`${FOOT}${(+a[1]).toFixed(5)},${(+a[0]).toFixed(5)};${(+b[1]).toFixed(5)},${(+b[0]).toFixed(5)}?overview=full&geometries=geojson`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { const r = j?.code === "Ok" && j.routes?.[0]; return r ? { path: r.geometry.coordinates.map(([lo, la]) => [la, lo]), m: r.distance, s: r.duration } : null; })
+      .catch(() => null)
+      .then((r) => { if (!r) footCache.delete(k); return r; }));
+  }
+  return footCache.get(k);
+}
+let walkDraw = 0;
+function walkLine(from, to) {
+  if (!from || !to) return;
+  const style = { color: css("--muted"), tone: "--muted", weight: 3, dashArray: "1 6", lineCap: "round" };
+  const straight = L.polyline([from, to], { ...style, opacity: 0.5, interactive: false }).addTo(tripLayer);
+  const mine = walkDraw;
+  footRoute(from, to).then((r) => {
+    if (!r || mine !== walkDraw || !alive(planMap) || !tripLayer.hasLayer(straight)) return;   // another trip is on the map now
+    tripLayer.removeLayer(straight);
+    L.polyline([from, ...r.path, to], style).addTo(tripLayer)
+      .bindTooltip(`Walk ${Math.round(r.m / 10) * 10} m, about ${Math.max(1, Math.round(r.s / 60))} min`, { sticky: true });
+  });
+}
 function showTripOnMap(o, i) {
   if (!planMap || !tripLayer || !alive(planMap)) return;
+  walkDraw++;
   tripShown = i; placePlanMap(i);
   clearRides(tripLayer);
   planMap.getPane("stops")?.classList.add("faded");
@@ -773,18 +802,14 @@ function showTripOnMap(o, i) {
     else dot(a, "xfer", `Change to ${esc(l.route.number)} at ${esc(l.board)}`);
     if (n === o.legs.length - 1) dot(b, "end", `Get off at ${esc(l.alight)}`);
     const next = o.legs[n + 1];
-    if (next && b && next.shape.stops?.[0]) L.polyline([b, next.shape.stops[0]], { color: css("--muted"), tone: "--muted", weight: 2, dashArray: "2 5", interactive: false }).addTo(tripLayer);
+    if (next && b && next.shape.stops?.[0]) walkLine(b, next.shape.stops[0]);
   });
-  const walkLine = (pt, to) => pt && to && L.polyline([pt, to], { color: css("--muted"), tone: "--muted", weight: 2.5, dashArray: "2 6", interactive: false }).addTo(tripLayer);
-  if (lastPlan?.origin_point) {
-    L.marker(lastPlan.origin_point, { icon: dotIcon("me"), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(tripLayer);
-    walkLine(lastPlan.origin_point, o.legs[0].shape.stops?.[0]);
-  }
-  if (lastPlan?.destination_point) {
-    const st = o.legs[o.legs.length - 1].shape.stops;
-    L.marker(lastPlan.destination_point, { icon: dotIcon("end"), keyboard: false, zIndexOffset: 800 }).bindTooltip(esc(lastPlan.destination), { direction: "auto", offset: [0, -9] }).addTo(tripLayer);
-    walkLine(st?.[st.length - 1], lastPlan.destination_point);
-  }
+  // walking to the first bus and from the last one: from a place, or from a stop a short walk away
+  if (lastPlan?.origin_point) L.marker(lastPlan.origin_point, { icon: dotIcon("me"), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(tripLayer);
+  if (lastPlan?.destination_point) L.marker(lastPlan.destination_point, { icon: dotIcon("end"), keyboard: false, zIndexOffset: 800 }).bindTooltip(esc(lastPlan.destination), { direction: "auto", offset: [0, -9] }).addTo(tripLayer);
+  const st0 = o.legs[0].shape.stops, stN = o.legs[o.legs.length - 1].shape.stops;
+  if (o.walk_start && lastPlan?.origin_at) walkLine(lastPlan.origin_at, st0?.[0]);
+  if (o.walk_end && lastPlan?.destination_at) walkLine(stN?.[stN.length - 1], lastPlan.destination_at);
   fitTo(planMap, tripLayer, 24);
   $("#plan-map-title").textContent = `Trip ${i + 1}: ${o.legs.map((l) => l.route.number).join(" then ")}`;
   const approx = o.legs.some((l) => l.shape.approx);
