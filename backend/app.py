@@ -128,37 +128,86 @@ def is_now(minute: int, d: int) -> bool:
     return d == today and (delta <= 10 or minute % 1440 == (m // 30) * 30)
 
 
+def _stops_near_bus(rid: str, lat: float, lon: float, km: float = 0.6) -> list[tuple[int, float]]:
+    """(stop index, km) for the route's stops within `km` of a bus, nearest first. A route can pass
+    the same spot twice (out and back on one road, rings), so more than one index can fit."""
+    out = []
+    for k in range(len(ROUTES[rid]["stops"])):
+        p = TRAVEL.point(rid, k)
+        if p is not None:
+            dkm = (((p[0] - lat) * 111.0) ** 2 + ((p[1] - lon) * 97.6) ** 2) ** 0.5
+            if dkm < km:
+                out.append((k, dkm))
+    return sorted(out, key=lambda x: x[1])
+
+
+PACE_MAX = 60             # a gap bigger than this is a mismatch in the feed, not a real delay
+
+
+def place_bus(rid: str, b: dict) -> tuple[int | None, int | None]:
+    """Where a live bus is along its route (stop index) and how many minutes slower than usual it is.
+    The nearest stop alone can be the wrong one where a route uses a road twice, so among the stops
+    close to the bus (within 300 m of the nearest) it takes the one that fits the time since the
+    trip set off. Pace only for timetable-ordered routes, where stop 0 really is the start."""
+    near = _stops_near_bus(rid, b["lat"], b["lon"])
+    if not near:
+        return None, None
+    at = near[0][0]
+    start = b.get("start")
+    if start is None or ROUTES[rid].get("order_source") != "gtfs":
+        return at, None
+    now = datetime.now(IST)
+    elapsed = (now.hour * 60 + now.minute - start) % 1440
+    if not (8 <= elapsed <= 240):
+        return at, None
+    d = 2 if now.weekday() == 6 else 1 if now.weekday() == 5 else 0
+    # one candidate per place along the route: the nearest stop of each run of stops
+    places = []
+    for k, dkm in near:
+        if dkm <= near[0][1] + 0.3 and all(abs(k - k2) > 4 for k2 in places):
+            places.append(k)
+    fits = []
+    for k in places:
+        if k >= 3:
+            usual = ride(rid, 0, k, start, d)["minutes"]
+            if usual >= 5:
+                fits.append((abs(elapsed - usual), k, elapsed - usual))
+    if not fits:
+        return at, None
+    _, k, gap = min(fits)
+    return k, (round(gap) if abs(gap) <= PACE_MAX else None)
+
+
 def live_buses_on(rid: str):
-    """Buses on route rid now, each with the index of the route stop it is at or nearest to."""
+    """Buses on route rid now, each with the index of the route stop it is at and its pace."""
     out = []
     for b in LIVE.buses().get(rid, []):
-        best, k_best = 0.6, None                     # within 600 m of one of the route's stops
-        for k in range(len(ROUTES[rid]["stops"])):
-            p = TRAVEL.point(rid, k)
-            if p is None:
-                continue
-            dkm = (((p[0] - b["lat"]) * 111.0) ** 2 + ((p[1] - b["lon"]) * 97.6) ** 2) ** 0.5
-            if dkm < best:
-                best, k_best = dkm, k
-        if k_best is not None:
-            out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), plate=b["plate"], age=b["age"], at=k_best,
-                            behind=behind_usual(rid, k_best, b.get("start"))))
+        at, behind = place_bus(rid, b)
+        if at is not None:
+            out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), plate=b["plate"], age=b["age"], at=at,
+                            behind=behind))
     return out
 
 
-def behind_usual(rid: str, at: int, start: int | None) -> int | None:
-    """How many minutes slower than usual a live bus has been since its trip set off: time since
-    the feed's trip start, against how long buses usually take from the first stop to stop `at`.
-    Only for routes whose stop order comes from the timetable, so stop 0 really is where trips start."""
-    if start is None or at < 3 or ROUTES[rid].get("order_source") != "gtfs":
-        return None
+@app.get("/api/live_debug/{rid}", include_in_schema=False)
+def live_debug(rid: str):
+    """For checking pace against the feed: each bus's trip start, nearby stops and their usual times."""
+    if rid not in ROUTES:
+        raise HTTPException(404, "Unknown route")
     now = datetime.now(IST)
-    elapsed = (now.hour * 60 + now.minute - start) % 1440
     d = 2 if now.weekday() == 6 else 1 if now.weekday() == 5 else 0
-    usual = ride(rid, 0, at, start, d)["minutes"]
-    if not (8 <= elapsed <= 240) or usual < 5:
-        return None
-    return round(elapsed - usual)
+    out = []
+    for b in LIVE.buses().get(rid, []):
+        st = b.get("start")
+        near = _stops_near_bus(rid, b["lat"], b["lon"])
+        at, behind = place_bus(rid, b)
+        out.append(dict(plate=b["plate"], start=None if st is None else f"{st // 60:02d}:{st % 60:02d}",
+                        elapsed=None if st is None else (now.hour * 60 + now.minute - st) % 1440,
+                        near=[dict(k=k, m=round(km * 1000), usual=round(ride(rid, 0, k, st or 600, d)["minutes"]))
+                              for k, km in near[:6]],
+                        at=at, behind=behind, age=b["age"]))
+    return dict(route=rid, stops=len(ROUTES[rid]["stops"]), now=now.strftime("%H:%M"),
+                order_source=ROUTES[rid].get("order_source"), buses=out)
 
 
 def live_next(rid: str, i: int, minute: int, d: int):
