@@ -1,0 +1,295 @@
+"""Delhi Metro for Seat Signal: stations, lines, quickest trips and how crowded each stretch is.
+
+Built by pipeline/build_metro.py into data/metro.json from DMRC's public timetable (GTFS),
+hourly entries and exits at every station (Sep 2024 - Feb 2025) and station-to-station trips
+(April 2023). Crowding is the typical number of riders on a train on each stretch, in each hour,
+against the train's seats and full capacity.
+"""
+from __future__ import annotations
+
+import heapq
+import json
+import math
+import re
+from pathlib import Path
+
+LEVELS = ("comfortable", "moderate", "busy", "packed")
+CHANGE_COST = 4.0          # when choosing a route, each change of line counts as this many extra minutes
+AIRPORT_COST = 8.0         # the Airport Express has its own, higher fares: used only when clearly quicker
+FARE_KM = (2, 5, 12, 21, 32)                      # DMRC fare slabs from 25 Aug 2025
+FARE_WEEK = (11, 21, 32, 43, 54, 64)              # Monday to Saturday
+FARE_SUNDAY = (11, 11, 21, 32, 43, 54)            # Sundays and national holidays
+WALK_LINK_KM = 0.45       # stations this close but on separate networks are linked by a walk
+WALK_CHANGE = 3.0                                 # minutes to walk between platforms when changing lines
+
+
+def crowd_index(per: float, seats: float, full: float) -> int:
+    """0-100 on the same bands as the bus crowd index: comfortable while most riders can sit (under
+    35), then by how much of the standing room (about 250 a coach) is taken: a quarter (60), 60%
+    (80), all of it (100)."""
+    if per < 0.9 * seats:
+        return round(35 * per / (0.9 * seats))
+    st = (per - 0.9 * seats) / (full - 0.9 * seats)
+    if st < 0.25:
+        return round(35 + 25 * st / 0.25)
+    if st < 0.6:
+        return round(60 + 20 * (st - 0.25) / 0.35)
+    return round(min(100, 80 + 20 * (st - 0.6) / 0.4))
+
+
+def level_of(c: float) -> str:
+    return "comfortable" if c < 35 else "moderate" if c < 60 else "busy" if c < 80 else "packed"
+
+
+def _hav(a, b) -> float:
+    r = math.pi / 180
+    h = math.sin((b[0] - a[0]) * r / 2) ** 2 + math.cos(a[0] * r) * math.cos(b[0] * r) * math.sin((b[1] - a[1]) * r / 2) ** 2
+    return 2 * 6371 * math.asin(math.sqrt(h))
+
+
+def _norm(x: str) -> str:
+    x = x.lower().replace("(rapid metro)", " rapid")
+    x = re.sub(r"\bsector\b|\bsec\b", "sec", x)
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", x)).strip()
+
+
+class Metro:
+    def __init__(self, root: Path):
+        p = root / "data" / "metro.json"
+        self.on = p.exists()
+        if not self.on:
+            return
+        d = json.loads(p.read_text())
+        self.check, self.capacity = d["check"], d["capacity"]
+        self.stations = {s["id"]: s for s in d["stations"]}
+        self.lines = d["lines"]
+        self.edges = {(e["line"], e["a"], e["b"]): e for e in d["edges"]}
+        self.adj: dict[int, list] = {}
+        for (line, a, b), e in self.edges.items():
+            e["km"] = _hav((self.stations[a]["lat"], self.stations[a]["lon"]), (self.stations[b]["lat"], self.stations[b]["lon"])) * 1.08
+            self.adj.setdefault(a, []).append((b, line, e))
+        for s in self.stations.values():
+            s["key"] = f"m{s['id']}"
+            s["_n"] = _norm(s["name"])
+            s["volume"] = sum(s.get("entries", {}).get("wk", [])) + sum(s.get("exits", {}).get("wk", []))
+        self.stations_by_name = {s["name"]: s["id"] for s in self.stations.values()}
+        # stations of different lines a short walk apart (Noida Sector 52 and the Aqua Line's
+        # Sector 51, the two Sikanderpurs): walking links, so trips can change between them
+        sts = list(self.stations.values())
+        for i, x in enumerate(sts):
+            for y in sts[i + 1:]:
+                km = _hav((x["lat"], x["lon"]), (y["lat"], y["lon"]))
+                if km <= WALK_LINK_KM:
+                    w = dict(min=max(3.0, km * 15 + 2), km=0.0, trains=[0] * 24, walk_m=int(round(km * 1000, -1)))
+                    self.adj.setdefault(x["id"], []).append((y["id"], "WALK", w))
+                    self.adj.setdefault(y["id"], []).append((x["id"], "WALK", w))
+        for k, ln in self.lines.items():
+            ln["key"] = k
+            ln["main"] = self._main_services(ln["services"])
+
+    # ------------------------------------------------------------ basics
+    @staticmethod
+    def _main_services(services):
+        """Drop services that only run part of a longer one in the same direction (short trips)."""
+        keep = []
+        for s in sorted(services, key=lambda x: -len(x["stops"])):
+            seq = s["stops"]
+            if not any(_is_part(seq, k["stops"]) for k in keep):
+                keep.append(s)
+        return keep
+
+    def station(self, key) -> dict | None:
+        if isinstance(key, str) and key.startswith("m"):
+            key = key[1:]
+        try:
+            return self.stations.get(int(key))
+        except (TypeError, ValueError):
+            return None
+
+    def search(self, q: str, limit: int = 6) -> list[dict]:
+        n = _norm(q)
+        if not n:
+            return []
+        hits = []
+        for s in self.stations.values():
+            if s["_n"].startswith(n):
+                score = 0
+            elif f" {n}" in f" {s['_n']}":
+                score = 1
+            elif n in s["_n"].replace(" ", ""):
+                score = 2
+            else:
+                continue
+            hits.append((score, -s["volume"], s))
+        hits.sort(key=lambda x: x[:2])
+        return [self.brief(s) for _, _, s in hits[:limit]]
+
+    def brief(self, s: dict) -> dict:
+        return dict(key=s["key"], name=s["name"], lat=s["lat"], lon=s["lon"], lines=s["lines"],
+                    line_names=[self.lines[l]["name"] for l in s["lines"]],
+                    line_colors=[self.lines[l]["color"] for l in s["lines"]], volume=s["volume"])
+
+    def near(self, lat: float, lon: float, km: float = 1.0, limit: int = 4) -> list[tuple[dict, float]]:
+        out = [(s, _hav((lat, lon), (s["lat"], s["lon"]))) for s in self.stations.values()]
+        out = [x for x in out if x[1] <= km]
+        return sorted(out, key=lambda x: x[1])[:limit]
+
+    # ------------------------------------------------------------ crowding
+    def crowd(self, line: str, a: int, b: int, minute: float, d: int) -> dict | None:
+        """How full trains usually are on one stretch at a time of day. d: 0 weekday, 1 Saturday, 2 Sunday."""
+        e = self.edges.get((line, a, b))
+        key = ("wk", "sat", "sun")[d]
+        if e is None or key not in e or not self.lines[line]["crowding"]:
+            return None
+        x = (minute / 60.0) - 0.5                 # values are hour averages, centred on the half hour
+        h0 = math.floor(x)
+        f = x - h0
+        riders = e[key][h0 % 24] * (1 - f) + e[key][(h0 + 1) % 24] * f
+        trains = e["trains"][h0 % 24] * (1 - f) + e["trains"][(h0 + 1) % 24] * f
+        if trains < 0.5:
+            return dict(riders=round(riders), trains=0, per_train=None, level=None, index=None, seat=None)
+        coaches = self.capacity["coaches"].get(line, 6)
+        full = coaches * self.capacity["full_per_coach"]
+        seats = coaches * self.capacity["seats_per_coach"]
+        per = riders / trains
+        index = crowd_index(per, seats, full)
+        # a seat: likely while riders are fewer than the seats, rare once there are twice as many
+        seat = 1 / (1 + math.exp(4 * (per / seats - 1.1)))
+        return dict(riders=round(riders), trains=round(trains, 1), per_train=round(per), full=full, seats=seats,
+                    level=level_of(index), index=index, seat=round(min(95, max(3, seat * 100))))
+
+    def line_profile(self, key: str, minute: float, d: int) -> list[dict]:
+        ln = self.lines[key]
+        out = []
+        for s in ln["main"]:
+            seq = s["stops"]
+            stretch = [self.crowd(key, seq[k], seq[k + 1], minute, d) for k in range(len(seq) - 1)]
+            out.append(dict(name=s["name"], stops=[self.brief(self.stations[i]) for i in seq], path=s.get("path"),
+                            stretches=stretch))
+        return out
+
+    def day_curve(self, key: str, d: int) -> list[dict]:
+        """For each half hour: the busiest stretch of the line, riders per train and level."""
+        out = []
+        for m in range(0, 1440, 30):              # 48 half hours, like the bus profiles
+            best = None
+            for s in self.lines[key]["main"]:
+                seq = s["stops"]
+                for k in range(len(seq) - 1):
+                    c = self.crowd(key, seq[k], seq[k + 1], m, d)
+                    if c and c["per_train"] is not None and c["trains"] >= 4 and (best is None or c["per_train"] > best["per_train"]):
+                        best = dict(c, a=self.stations[seq[k]]["name"], b=self.stations[seq[k + 1]]["name"])
+            out.append(dict(minute=m, **(best or {})))
+        return out
+
+    # ------------------------------------------------------------ trips
+    def fare(self, km: float, d: int) -> int:
+        k = sum(km > x for x in FARE_KM)
+        return (FARE_SUNDAY if d == 2 else FARE_WEEK)[k]
+
+    def _tph(self, line: str, a: int, b: int, minute: float) -> float:
+        e = self.edges[(line, a, b)]
+        return float(e["trains"][int(minute // 60) % 24])
+
+    def wait(self, line: str, a: int, b: int, minute: float) -> float:
+        e = self.edges[(line, a, b)]
+        h = int(minute // 60) % 24
+        tph = max(e["trains"][h], e["trains"][(h + 1) % 24] if minute % 60 > 40 else 0)
+        return 60.0 / tph / 2 if tph >= 1 else math.inf
+
+    def trip(self, o: int, t: int, minute: float, d: int) -> dict | None:
+        """Quickest metro trip between two stations leaving at `minute`, with waits from trains per hour."""
+        if o == t or o not in self.stations or t not in self.stations:
+            return None
+        best: dict = {}
+        pq = [(minute, 0, 0, o, None, (), minute)]
+        n = 0
+        while pq:
+            _, changes, _, u, line, path, now = heapq.heappop(pq)
+            if (u, line) in best:
+                continue
+            best[(u, line)] = (now, path)
+            if u == t:
+                break
+            for v, l2, e in self.adj.get(u, ()):
+                if (v, l2) in best:
+                    continue
+                if l2 == "WALK":                   # walk to a nearby station; you board there
+                    if line is None:
+                        continue                   # (start from the nearest station instead)
+                    t_board = now
+                elif l2 != line:                   # board (or change to) line l2 here
+                    w = self.wait(l2, u, v, now) + (WALK_CHANGE if line not in (None, "WALK") else 0)
+                    if not math.isfinite(w):
+                        continue
+                    t_board = now + w
+                else:
+                    t_board = now
+                n += 1
+                t_arr = t_board + e["min"]
+                ch = changes + (l2 != line and line is not None)
+                cost = t_arr + CHANGE_COST * ch + (AIRPORT_COST if l2 == "AIRPORT" and line != "AIRPORT" else 0)
+                heapq.heappush(pq, (cost, ch, n, v, l2, path + ((l2, u, v, now, t_board, t_arr),), t_arr))
+        hits = [(v[0], v[1]) for (u, _), v in best.items() if u == t]
+        if not hits:
+            return None
+        arrive, path = hits[0] if len(hits) == 1 else min(hits, key=lambda x: x[0] + CHANGE_COST * len({p[0] for p in x[1]}))
+        legs, walk_next = [], None
+        for (line, u, v, t_at, t_board, t_arr) in path:
+            if line == "WALK":
+                walk_next = (round(t_arr - t_at), self.edges.get((line, u, v), {}).get("walk_m") or
+                             next((e["walk_m"] for v2, l2, e in self.adj[u] if v2 == v and l2 == "WALK"), 0))
+                continue
+            if not legs or legs[-1]["line"] != line or walk_next:
+                legs.append(dict(line=line, stops=[u], wait=round(t_board - t_at - (WALK_CHANGE if legs and not walk_next else 0), 1),
+                                 depart=t_board, crowd=[], walk_before=walk_next))
+                walk_next = None
+            legs[-1]["stops"].append(v)
+            legs[-1]["crowd"].append(self.crowd(line, u, v, t_board, d))
+            legs[-1]["arrive"] = t_arr
+        km = sum(self.edges[(l, u, v)]["km"] for (l, u, v, *_x) in path if l != "WALK")
+        out_legs = []
+        for lg in legs:
+            cs = [c for c in lg["crowd"] if c and c.get("per_train") is not None]
+            worst = max(cs, key=lambda c: c["per_train"]) if cs else None
+            ln = self.lines[lg["line"]]
+            towards = self._towards(lg["line"], lg["stops"][0], lg["stops"][1])
+            out_legs.append(dict(
+                ids=lg["stops"], walk_before=lg["walk_before"], mode="metro", line=lg["line"], line_name=ln["name"], color=ln["color"], towards=towards,
+                board=self.stations[lg["stops"][0]]["name"], alight=self.stations[lg["stops"][-1]]["name"],
+                board_key=f"m{lg['stops'][0]}", alight_key=f"m{lg['stops'][-1]}",
+                stops=len(lg["stops"]) - 1, stop_names=[self.stations[i]["name"] for i in lg["stops"]],
+                points=[[self.stations[i]["lat"], self.stations[i]["lon"]] for i in lg["stops"]],
+                wait=lg["wait"], depart=lg["depart"], arrive=lg["arrive"], minutes=round(lg["arrive"] - lg["depart"], 1),
+                crowd=worst["index"] if worst else None, level=worst["level"] if worst else None,
+                seat=cs[0]["seat"] if cs else None, per_train=worst["per_train"] if worst else None,
+                every=round(60 / self._tph(lg["line"], lg["stops"][0], lg["stops"][1], lg["depart"]), 1)
+                if self._tph(lg["line"], lg["stops"][0], lg["stops"][1], lg["depart"]) else None,
+                km=round(sum(self.edges[(lg["line"], lg["stops"][k], lg["stops"][k + 1])]["km"] for k in range(len(lg["stops"]) - 1)), 1),
+                full=worst["full"] if worst else None,
+                profile=[(c or {}).get("index") for c in lg["crowd"]],
+                levels=[(c or {}).get("level") for c in lg["crowd"]]))
+        if path and path[-1][0] == "WALK":       # never end on a walk between stations
+            return None
+        return dict(legs=out_legs, depart=minute, arrive=arrive, minutes=round(arrive - minute, 1),
+                    km=round(km, 1), fare=self.fare(km, d), changes=len(out_legs) - 1)
+
+    def _towards(self, line: str, a: int, b: int) -> str:
+        for s in self.lines[line]["main"]:
+            seq = s["stops"]
+            for k in range(len(seq) - 1):
+                if seq[k] == a and seq[k + 1] == b:
+                    return self.stations[seq[-1]]["name"]
+        for s in self.lines[line]["services"]:
+            seq = s["stops"]
+            for k in range(len(seq) - 1):
+                if seq[k] == a and seq[k + 1] == b:
+                    return self.stations[seq[-1]]["name"]
+        return ""
+
+
+def _is_part(seq, longer) -> bool:
+    if len(seq) >= len(longer):
+        return False
+    n = len(seq)
+    return any(longer[k:k + n] == seq for k in range(len(longer) - n + 1))

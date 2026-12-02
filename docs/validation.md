@@ -150,3 +150,75 @@ modelled as Sunday-type days.
 - **Hindi.** The whole interface can switch to Hindi from the top bar (or the "How we know"
   page). Stop and route names stay as they appear on DTC boards, since there is no official
   Hindi list of stop names. The choice is remembered, and a phone set to Hindi opens in Hindi.
+
+## 8. Metro: network, crowding and bus + metro trips
+
+Sources: DMRC's public timetable (GTFS: stations, line order, every train), DMRC hourly entries and
+exits at every station for every day from September 2024 to February 2025, and DMRC's
+station-to-station trips for April 2023. Built by `pipeline/build_metro.py` into `data/metro.json`.
+
+- **Stations matched.** 246 of 247 gate codes matched to timetable stations
+  (by name, within the same line). Krishna Park Extension, opened after the timetable was published,
+  is the one left out.
+- **Volume.** 51.9 crore station entries over six months; 31.0 lakh on an
+  average weekday. 125 weekdays, 25 Saturdays and 31 Sundays or holidays (holidays found as
+  weekdays far below their month's usual weekday).
+- **Who goes where.** April 2023's trips from each station correlate 0.986 with 2024-25 entries,
+  so its pattern of destinations is still a fair guide. For each hour the pattern is fitted
+  (iterative proportional fitting) to that hour's entries and to exits half an hour later.
+- **Check without the answer.** Fitting each hour to daily exit shares only, the paths predict the
+  hourly exits counted at the gates with correlation 0.83 and a typical error of 28%. With
+  the hourly exits used in the fit: 0.989 and 11%.
+- **On the train.** Every trip takes the quickest path (running time from the timetable plus 5
+  minutes per change of line) and counts on each stretch in the hour it passes; the average trip is
+  41 minutes. Riders per hour over trains per hour gives people per train, against about 50
+  seats and 300 places per coach (DMRC's figures; 8 coaches on the Red, Yellow and Blue lines, 6 on
+  the others, 4 on the Grey line and 3 on the Rapid Metro assumed).
+- **Levels** share the bus index's bands: comfortable while most riders can sit, then a quarter, 60%
+  and all of the standing room. The Airport Express and the Aqua Line are not in the gate data, so
+  they show their timetable but no crowding.
+- **Limits.** The public timetable lists far fewer trains in some directions than the other, so each
+  stretch takes the fuller direction's trains per hour; it has weekday trains only, used for every
+  day. Gate counts don't include people changing lines inside a station, which the paths add back.
+- **Trips with the metro.** Plan a trip adds metro options: walking to a station within 1.2 km,
+  or a direct bus to a station within 6 km when none is a walk away, the same at the other end;
+  3 minutes from the street to the platform and 2 back out; metro fares from DMRC's distance slabs
+  (25 August 2025).
+
+## 9. Feeder bus plan (Problem 4)
+
+Built by `pipeline/feeder_stations.py` (which stations) and `pipeline/build_feeder.py` (routes,
+buses, charging, GTFS) into `data/feeder_plan.json` and `data/feeder_gtfs.zip`; shown on the
+"Planners" page and served at `/api/feeder` and `/api/feeder/gtfs`.
+
+- **Which stations.** No list of target stations was given, so stations are chosen from the data:
+  every metro station inside Delhi's boundary (OpenStreetMap) with gate counts, ranked by weekday
+  entries and exits (45%), buildings within 2.5 km that no DEVi stop is within 500 m of (40%), and
+  how few of the station's riders today's city buses bring (15%). DEVi routes are the 230 route
+  directions numbered D-... in the October 2026 e-tickets. The top 45 are considered.
+- **Roads.** OpenStreetMap (Geofabrik Northern Zone, 1 Dec 2026): 30,035 km of drivable road
+  in Delhi checked, 3,559 km wider than 6 m on each side. Width from the width tag where
+  there is one, else lanes x 3.5 m on that side, else the road type (a divided trunk, primary or
+  secondary road counts as 2 lanes, 7 m, a side; other roads don't qualify). Each source's share is
+  on the Planners page; the rule leaves feeders on the arterial roads.
+- **Routes.** From each station, every road path of 2 to 7 km each way on qualifying roads is a
+  candidate (one per 500 m square of end point); the way back may take the other carriageway.
+  Stops every 400 m, named after the nearest existing bus stop.
+- **Traffic.** Each stretch is timed at the speed buses really ran in that area at that hour (GPS,
+  14-18 Oct 2026); a route's buses are sized for its slowest round trip between 8 and 10 am and
+  6 and 7 pm, plus 5 minutes at each end.
+- **Choosing.** Routes are added one at a time, each the one that brings the most unserved buildings
+  within 400 m per bus (buildings within 800 m of the station, or 500 m of a DEVi stop,
+  count for nothing), while a bus still adds at least 25 buildings; spare buses then make routes
+  more frequent (8 minutes at peak), and only then are more routes added.
+- **Result.** 63 routes from 30 stations, 500 buses, 24,438 buildings newly within
+  400 m of a stop; every route meets the length, width and charging rules.
+- **Charging.** A 9 m e-bus like DEVi's (over 200 km a charge; planned on 80%, about 0.9 kWh/km,
+  an assumption). Buses leave the depot full; off-peak, when service halves, the resting half charge
+  at the station on 60 kW chargers (269 in all). Each route's lowest charge in the day is
+  in the plan; none goes below 10% of the usable range.
+- **GTFS.** The plan is a frequency-based GTFS feed (agency, stops, routes, trips both ways,
+  stop_times, frequencies by period, shapes, calendar), following gtfs.org's Schedule reference.
+- **Limits.** Buildings stand in for homes (OpenStreetMap has no population). The width rule is
+  applied from estimates where OSM has no width or lanes. The riders-reached figure assumes a
+  station's riders live in proportion to the buildings around it.

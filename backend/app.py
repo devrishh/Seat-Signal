@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .eta import EtaCalc
+from .metro import Metro
 from .live import Live
 from .travel import Travel
 
@@ -53,6 +54,7 @@ SCHED = {k: (np.array(v["dep"], float), np.array(v["off"], float))
          for k, v in (json.loads(_sp.read_text()) if _sp.exists() else {}).items()}
 _lp = ROOT / "data" / "live_routes.json"
 LIVE = Live(ROOT, json.loads(_lp.read_text()) if _lp.exists() else {})
+METRO = Metro(ROOT)        # Delhi Metro: network, quickest trips, crowding by stretch and hour
 ETA = EtaCalc(ROOT)         # Transport Stack ETA Calculator: a second opinion on ride times
 WALK_MIN = 3              # walking between buses at a change
 DEFAULT_WAIT = 8          # routes with no timetable: a typical wait
@@ -531,15 +533,27 @@ def candidate_options(a, b) -> list[tuple]:
 
 
 # ---------------------------------------------------------------- endpoints
-def _carto_key() -> str:
-    """CARTO basemaps key: the CARTO_KEY environment variable (for hosting), else the first line
-    of carto_key.txt in the project folder (kept out of git). Empty means maps work without it."""
-    key = os.environ.get("CARTO_KEY", "").strip()
-    f = ROOT / "carto_key.txt"
+def _file_key(env: str, name: str) -> str:
+    """A key from the environment variable (for hosting), else the first line of a file in the
+    project folder (kept out of git). "<insert …>" is a placeholder and counts as no key."""
+    key = os.environ.get(env, "").strip()
+    f = ROOT / name
     if not key and f.exists():
         lines = f.read_text(encoding="utf-8").split()
         key = lines[0] if lines else ""
-    return "" if key.startswith("<") else key        # "<insert your carto key>" is a placeholder
+    return "" if key.startswith("<") else key
+
+
+def _carto_key() -> str:
+    """CARTO basemaps key: CARTO_KEY or carto_key.txt. Empty means the maps use another source."""
+    return _file_key("CARTO_KEY", "carto_key.txt")
+
+
+def _google_key() -> str:
+    """Google Map Tiles API key: GOOGLE_MAPS_KEY or google_maps_key.txt. When set, maps use Google's
+    roadmap tiles; the browser opens the tile session itself, so restrict the key to your site's
+    address and to the Map Tiles API in the Google Cloud console."""
+    return _file_key("GOOGLE_MAPS_KEY", "google_maps_key.txt")
 
 
 @app.get("/.well-known/appspecific/com.chrome.devtools.json", include_in_schema=False)
@@ -551,9 +565,9 @@ def chrome_devtools_probe():
 
 @app.get("/api/config")
 def config():
-    """Settings the browser needs. The basemap key travels in tile URLs, so it is public by design;
-    restrict it to your site's address in the CARTO dashboard."""
-    return dict(carto_key=_carto_key(), live=LIVE.on, eta=ETA.on)
+    """Settings the browser needs. Basemap keys travel in tile URLs, so they are public by design;
+    restrict them to your site's address (CARTO dashboard, Google Cloud console)."""
+    return dict(google_key=_google_key(), carto_key=_carto_key(), live=LIVE.on, eta=ETA.on)
 
 
 @app.get("/api/meta")
@@ -630,7 +644,9 @@ def eta_ratios(jobs: dict, d: int) -> dict:
 def leg_jobs(opts: list[dict]) -> dict:
     jobs = {}
     for o in opts:
-        for leg, k in zip(o["legs"], o["_key"]):
+        keys = o["_bus_keys"] if o.get("_metro") else o["_key"]
+        legs = [l for l in o["legs"] if l.get("mode", "bus") == "bus"]
+        for leg, k in zip(legs, keys):
             jobs.setdefault(tuple(k), (*k, m2s(leg["depart"])))
     return jobs
 
@@ -653,11 +669,184 @@ def place_starts(place: tuple, opts: list[dict]) -> list[dict]:
     return out[:6]
 
 
+# ---------------------------------------------------------------- bus and metro together
+# A trip can use the metro: walk to a station and ride (changing lines as needed), or take a bus to
+# a station when none is a walk away, and the same at the other end. Station times come from the
+# DMRC timetable (waits from trains per hour), crowding from DMRC's hourly gate counts.
+METRO_WALK_KM = 1.2         # stations this close (straight line) are walked to
+METRO_FEED_KM = 6.0         # further than that, a direct bus to a station this close
+STATION_IN, STATION_OUT = 3, 2     # minutes from the street to the platform, and back out
+
+
+def station_place(st: dict) -> tuple:
+    return ("@", st["lat"], st["lon"], f"{st['name']} metro station")
+
+
+def _metro_shape(ml: dict) -> dict:
+    """The drawn path of a metro leg, cut at its stations (from the line's own path when it has one)."""
+    ids = ml["ids"]
+    for svc in METRO.lines[ml["line"]]["services"]:
+        seq = svc["stops"]
+        for k in range(len(seq) - len(ids) + 1):
+            if seq[k:k + len(ids)] == ids:
+                return dict(segments=_metro_segments(svc.get("path"), ids), stops=ml["points"], approx=False)
+    return dict(segments=_metro_segments(None, ids), stops=ml["points"], approx=True)
+
+
+def _metro_leg(ml: dict) -> dict:
+    lv = (ml["level"] or "").capitalize() or None
+    return dict(mode="metro", route=dict(number=ml["line_name"], line=ml["line"], color=ml["color"]),
+                line=ml["line"], line_name=ml["line_name"], color=ml["color"], towards=ml["towards"],
+                board=ml["board"], alight=ml["alight"], board_key=ml["board_key"], alight_key=ml["alight_key"],
+                stops=ml["stops"], depart=fmt(ml["depart"]), arrive=fmt(ml["arrive"]), minutes=round(ml["minutes"]),
+                crowd=ml["crowd"], level=lv, seat_chance=ml["seat"], per_train=ml["per_train"], full=ml["full"],
+                profile=ml["profile"], stop_names=ml["stop_names"], wait=round(ml["wait"]), every=ml["every"],
+                km=ml["km"], fare=None, time_source="timetable", shape=_metro_shape(ml), misplaced=[],
+                **({"walk_before": ml["walk_before"][0], "walk_before_m": ml["walk_before"][1], "walk_station": True}
+                   if ml.get("walk_before") else {}))
+
+
+def _bus_to(a, b, minute: float, d: int, eta: dict | None):
+    """The quickest direct bus from a to b leaving at `minute` (an evaluated option), or None."""
+    cands = [o for o in candidate_options(a, b) if len(o) == 1]
+    cands = [o for o in cands if is_reliable(o)] or cands
+    best = None
+    for o in cands[:12]:
+        e = evaluate(o, minute, d, a, b, eta=eta)
+        if all(l["km"] is None or l["km"] >= 0.1 for l in e["legs"]) and (best is None or e["minutes"] < best["minutes"]):
+            best = e | {"_key": o}
+    return best
+
+
+def _assemble(minute: float, d: int, parts: list, walk0: tuple, walk1: tuple) -> dict:
+    """One trip from its parts: ('bus', option) and ('metro', trip) in order, plus the walks at each end."""
+    legs, fare, km, waits, sources, bus_keys = [], 0.0, 0.0, 0, set(), []
+    metro_fare_done = False
+    gap = None                               # walking between a bus and the metro: (minutes, metres)
+    for kind, x in parts:
+        if kind == "bus":
+            for n, l in enumerate(x["legs"]):
+                l = dict(l, mode="bus")
+                if n == 0 and legs:             # off the metro, out of the station, to this bus
+                    l["walk_before"], l["walk_before_m"] = x["walk_start"] + STATION_OUT, x["walk_start_m"]
+                legs.append(l)
+            gap = (x["walk_end"] + STATION_IN, x["walk_end_m"])
+            fare += x["fare"] or 0
+            km += x["km"] or 0
+            waits += x["wait"] or 0
+            sources.add(x["time_source"])
+            bus_keys += list(x["_key"])
+        else:
+            mlegs = [_metro_leg(ml) for ml in x["legs"]]
+            if mlegs and legs and gap:              # off the bus, into the station
+                mlegs[0]["walk_before"], mlegs[0]["walk_before_m"] = gap
+            if mlegs and not metro_fare_done:
+                mlegs[0]["fare"] = x["fare"]
+                fare += x["fare"]
+                metro_fare_done = True
+            legs += mlegs
+            km += x["km"]
+            waits += sum(l["wait"] for l in mlegs)
+    known = [l["crowd"] for l in legs if l.get("crowd") is not None]
+    crowd = max(known) if known else 0
+    arrive = m2s(legs[-1]["arrive"]) + walk1[0]
+    arrive = arrive if arrive >= minute - 60 else arrive + 1440
+    bus_src = {s for s in sources}
+    return dict(legs=legs, transfers=len(legs) - 1, minutes=int(round(arrive - minute)), depart=fmt(minute),
+                arrive=fmt(arrive), crowd=crowd, peak=crowd, level=level(crowd),
+                seat_chance=legs[0].get("seat_chance") if legs[0].get("seat_chance") is not None else 50,
+                stops=sum(l["stops"] for l in legs), km=round(km, 1), fare=round(fare, 2), wait=waits,
+                ride=sum(l["minutes"] for l in legs), walk_start=walk0[0], walk_start_m=walk0[1],
+                walk_end=walk1[0], walk_end_m=walk1[1], confidence="high",
+                time_source=("eta" if bus_src == {"eta"} else "eta+gps" if "eta" in bus_src else "trips" if bus_src else "timetable"),
+                modes=sorted({l["mode"] for l in legs}), _metro=True, _bus_keys=bus_keys)
+
+
+def metro_options(a, b, minute: float, d: int, eta: dict | None = None) -> list[dict]:
+    """Trips that use the metro between a and b (stops or places), best few."""
+    if not METRO.on:
+        return []
+    ca, cb = coords(a), coords(b)
+    if ca is None or cb is None or _hav_km(*ca, *cb) < 2.0:      # a short hop: the metro won't help
+        return []
+    walk = lambda km: max(1, round(km * WALK_MIN_PER_KM))
+    near_a = METRO.near(*ca, METRO_WALK_KM, 3)
+    near_b = METRO.near(*cb, METRO_WALK_KM, 3)
+    out = []
+
+    def metro_from(sa, sb, t0):
+        t = METRO.trip(sa["id"], sb["id"], t0 + STATION_IN, d)
+        return t
+
+    # walk - metro - walk
+    for sa, ka in near_a:
+        for sb, kb in near_b:
+            if sa["id"] == sb["id"]:
+                continue
+            w0 = walk(ka)
+            t = metro_from(sa, sb, minute + w0)
+            if t:
+                w1 = walk(kb) + STATION_OUT
+                out.append(_assemble(minute, d, [("metro", t)], (w0 + STATION_IN, int(round(ka * 1000, -1))),
+                                     (w1, int(round(kb * 1000, -1)))))
+    # a bus to the station when none is a walk away, and from the station at the other end
+    feed_a = [] if near_a else [(sa, bus) for sa, _ in METRO.near(*ca, METRO_FEED_KM, 4)
+                                if (bus := _bus_to(a, station_place(sa), minute, d, eta))]
+    feed_a = sorted(feed_a, key=lambda x: x[1]["minutes"])[:3]
+    far_b = [] if near_b else METRO.near(*cb, METRO_FEED_KM, 4)
+    starts = [("walk", sa, ka) for sa, ka in near_a[:2]] + [("bus", sa, bus) for sa, bus in feed_a]
+    ends = [("walk", sb, kb) for sb, kb in near_b[:2]] + [("bus", sb, kb) for sb, kb in far_b]
+    for kind_a, sa, xa in starts:
+        if kind_a == "walk":
+            if kind_a == "walk" and all(k == "walk" for k, _, _ in ends):
+                continue                                   # done above
+            t0 = minute + walk(xa)
+            first, w0 = [], (walk(xa) + STATION_IN, int(round(xa * 1000, -1)))
+        else:
+            t0 = m2s(xa["arrive"]) + (1440 if m2s(xa["arrive"]) < minute - 60 else 0)
+            first, w0 = [("bus", xa)], (xa["walk_start"], xa["walk_start_m"])
+        for kind_b, sb, xb in ends:
+            if sb["id"] == sa["id"] or (kind_a == "walk" and kind_b == "walk"):
+                continue
+            t = metro_from(sa, sb, t0)
+            if not t:
+                continue
+            if kind_b == "walk":
+                out.append(_assemble(minute, d, first + [("metro", t)], w0, (walk(xb) + STATION_OUT, int(round(xb * 1000, -1)))))
+            else:
+                bus = _bus_to(station_place(sb), b, t["arrive"] + STATION_OUT, d, eta)
+                if bus:
+                    out.append(_assemble(minute, d, first + [("metro", t), ("bus", bus)], w0, (bus["walk_end"], bus["walk_end_m"])))
+    # nothing reaches the far end: take the metro as far as it goes and say how far is left
+    if not out and near_a and far_b:
+        sa, ka = near_a[0]
+        sb, kb = far_b[0]
+        t = metro_from(sa, sb, minute + walk(ka)) if sa["id"] != sb["id"] else None
+        if t:
+            o = _assemble(minute, d, [("metro", t)], (walk(ka) + STATION_IN, int(round(ka * 1000, -1))), (STATION_OUT, 0))
+            o["end_gap_km"] = round(kb, 1)
+            out.append(o)
+    # keep the quickest of each shape (same lines in the same order), and only those close to the best
+    best = {}
+    for o in out:
+        sig = tuple(l["route"]["number"] for l in o["legs"])
+        if sig not in best or o["minutes"] < best[sig]["minutes"]:
+            best[sig] = o
+    ranked = sorted(best.values(), key=lambda o: o["minutes"])
+    for o in ranked:                         # a leg we can't say how full it is: say so, don't call it calm
+        if any(l["mode"] == "metro" and l.get("crowd") is None for l in o["legs"]):
+            o["confidence"] = "low"
+    return [o for o in ranked if o["minutes"] <= ranked[0]["minutes"] + 20][:3] if ranked else []
+
+
 @app.get("/api/plan")
 def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="to"),
          time: str | None = None, day: str | None = None, prefer: str = "balanced",
-         start: str | None = None):
-    """from/to: a stop key or a place ("@lat,lon~Name"). start: from a place, use this stop."""
+         start: str | None = None, mode: str = "bus"):
+    """from/to: a stop key or a place ("@lat,lon~Name"). start: from a place, use this stop.
+    mode: "bus" (buses only, the default) or "metro" (trips that use the metro, with buses to and from it).
+    counts says how many trips each mode has, for the switch."""
+    mode = "metro" if mode == "metro" else "bus"
     a, b = find_place(origin), find_place(dest)
     place_a = a
     if is_place(a) and start:
@@ -680,7 +869,8 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
                     depart=fmt(minute), walk_m=round(near * 1000, -1),
                     message=f"These stops are about {round(near * 1000, -1):.0f} m apart. It's quicker to walk.")
     cands = candidate_options(a, b)
-    if not cands:
+    mixed = metro_options(a, b, minute, d)
+    if not cands and not mixed:
         return dict(origin=place_name(a), destination=place_name(b), options=[], day=day,
                     depart=fmt(minute),
                     message="No direct or one-change bus journey found in the ticket data.")
@@ -688,7 +878,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     # times (a 10 km ride shown as 1 stop). Use them only when nothing better exists.
     solid = [o for o in cands if is_reliable(o)]
     hidden_low_data = len({r for o in cands if not is_reliable(o) for r, _, _ in o}) if solid else 0
-    only_low_data = not solid
+    only_low_data = bool(cands) and not solid
     cands = solid or cands
     live_now = LIVE.on and is_now(minute, d)
     lives = {o: (live_next(o[0][0], o[0][1], minute, d) if live_now else None) for o in cands}
@@ -707,46 +897,79 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     direct = sorted([o for o in opts if o["transfers"] == 0], key=lambda o: o["minutes"])[:4]
     changes = sorted([o for o in opts if o["transfers"] > 0], key=lambda o: o["minutes"])
     opts = direct + changes[: max(0, 8 - len(direct))]
-    ratios = eta_ratios(leg_jobs(opts), d)
+    if not opts and not mixed:
+        return dict(origin=place_name(a), destination=place_name(b), options=[], day=day, depart=fmt(minute),
+                    mode=mode, counts=dict(bus=0, metro=0), by_mode=dict(bus=[], metro=[]),
+                    message="No bus or metro trip found between these places.")
+    # both lists are timed and returned together, so the app can slide between bus and metro without asking again
+    ratios = eta_ratios(leg_jobs(opts + mixed), d)
+    if ratios and mixed:                  # bus legs to and from the metro too
+        mixed = metro_options(a, b, minute, d, eta=ratios)
     if ratios:                            # the trips shown, timed with the ETA Calculator's ride times
         opts = [evaluate(o["_key"], minute, d, a, b, live_eta=(lives[o["_key"]] or {}).get("eta"), eta=ratios)
                 | {"_key": o["_key"]} for o in opts]
         if starts is not None:            # and the nearby-stop list agrees with the cards
             shown = {o["legs"][0]["board_key"] for o in opts}
             starts = place_starts(place_a, opts + [o for o in pool if o["legs"][0]["board_key"] not in shown])
-    for o in opts:
-        # routes with few e-tickets look emptier than they are: never let them win on comfort
-        o["score"] = (o["minutes"] * (1 + 0.6 * o["crowd"] / 100) + 15 * o["transfers"]
-                      + (25 if o["confidence"] == "low" else 0))
-    reliable = [o for o in opts if o["confidence"] == "high"] or opts
-    fastest = min(opts, key=lambda o: o["minutes"])
-    calmest = min(reliable, key=lambda o: (o["crowd"], o["minutes"]))
-    best = min(opts, key=lambda o: o["score"])
-    cost = lambda o: (o["fare"] if o["fare"] is not None else 1e9, o["minutes"])
-    cheapest = min(reliable, key=cost)
-    if cheapest["fare"] is None or (best["fare"] is not None and cheapest["fare"] >= best["fare"]):
-        cheapest = None                      # only worth a tag when it saves money over the recommended trip
-    for o in opts:
-        o["tags"] = [t for t, x in (("Best overall", best), ("Fastest", fastest), ("Least crowded", calmest),
-                                    ("Cheapest", cheapest)) if x is o]
-    key = {"fastest": lambda o: o["minutes"], "comfort": lambda o: (o["crowd"], o["minutes"]),
-           "cheapest": cost}.get(prefer, lambda o: o["score"])
-    opts.sort(key=key)
-    # When should you leave? Re-evaluate the recommended option across nearby departures.
+
+    def rank(lst):
+        """Score, tag and sort one list (bus or metro) on its own."""
+        if not lst:
+            return None
+        for o in lst:
+            # routes with few e-tickets look emptier than they are: never let them win on comfort.
+            # A change of metro line is easier than a change of bus (same station, trains every few minutes)
+            changes = 15 * o["transfers"] if not o.get("_metro") else 8 * o["transfers"]
+            o["score"] = (o["minutes"] * (1 + 0.6 * o["crowd"] / 100) + changes
+                          + (25 if o["confidence"] == "low" else 0))
+        reliable = [o for o in lst if o["confidence"] == "high"] or lst
+        fastest = min(lst, key=lambda o: o["minutes"])
+        calmest = min(reliable, key=lambda o: (o["crowd"], o["minutes"]))
+        best = min(lst, key=lambda o: o["score"])
+        cost = lambda o: (o["fare"] if o["fare"] is not None else 1e9, o["minutes"])
+        cheapest = min(reliable, key=cost)
+        if cheapest["fare"] is None or (best["fare"] is not None and cheapest["fare"] >= best["fare"]):
+            cheapest = None                      # only worth a tag when it saves money over the recommended trip
+        for o in lst:
+            o["tags"] = [t for t, x in (("Best overall", best), ("Fastest", fastest), ("Least crowded", calmest),
+                                        ("Cheapest", cheapest)) if x is o]
+        key = {"fastest": lambda o: o["minutes"], "comfort": lambda o: (o["crowd"], o["minutes"]),
+               "cheapest": cost}.get(prefer, lambda o: o["score"])
+        lst.sort(key=key)
+        return best
+
+    best_bus, best_metro = rank(opts), rank(mixed)
+    # When should you leave? Re-evaluate the recommended bus trip across nearby departures.
     times = []
-    for off in range(-60, 121, 30):
+    for off in (range(-60, 121, 30) if best_bus else ()):
         m2 = minute + off
         if 300 <= m2 % 1440 <= 1380:
-            e = evaluate(best["_key"], m2, d, a, b, eta=ratios)
+            e = evaluate(best_bus["_key"], m2, d, a, b, eta=ratios)
             times.append(dict(depart=fmt(m2), offset=off, crowd=e["crowd"], minutes=e["minutes"], level=e["level"]))
     better = min(times, key=lambda x: (x["crowd"], abs(x["offset"]))) if times else None
     tip = None
-    if better and better["offset"] != 0 and best["crowd"] >= 30 and best["crowd"] - better["crowd"] >= 12:
-        drop = round(100 * (best["crowd"] - better["crowd"]) / max(best["crowd"], 1))
+    if better and better["offset"] != 0 and best_bus["crowd"] >= 30 and best_bus["crowd"] - better["crowd"] >= 12:
+        drop = round(100 * (best_bus["crowd"] - better["crowd"]) / max(best_bus["crowd"], 1))
         when = "earlier" if better["offset"] < 0 else "later"
         tip = dict(depart=better["depart"], crowd=better["crowd"], drop_pct=drop,
                    offset=better["offset"],
                    text=f"Leave {abs(better['offset'])} minutes {when}, at {ampm(m2s(better['depart']))}, and the bus is about {drop}% less crowded.")
+
+    def summary(best, lst):
+        """What the Bus | Metro switch shows: the recommended trip's time, fare and crowding."""
+        if not best:
+            return None
+        return dict(minutes=best["minutes"], fastest=min(o["minutes"] for o in lst), fare=best["fare"],
+                    crowd=best["crowd"], level=best["level"], transfers=best["transfers"])
+
+    compare = dict(bus=summary(best_bus, opts), metro=summary(best_metro, mixed))
+    for o in mixed:
+        for leg in o["legs"]:
+            if leg["mode"] == "bus" and "shape" not in leg:
+                k = next((k for k in o["_bus_keys"] if ROUTES[k[0]]["stops"][k[1]] == leg["board_key"]), None)
+                leg["shape"] = TRAVEL.shape(*k) if k else dict(segments=[], stops=[])
+        for k in ("_metro", "_bus_keys", "score", "_key"):
+            o.pop(k, None)
     for o in opts:
         for leg, (rid, i, j) in zip(o["legs"], o["_key"]):
             leg["shape"] = TRAVEL.shape(rid, i, j)        # for the map
@@ -755,13 +978,15 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
         o["leg_keys"] = ";".join(f"{rid},{i},{j}" for rid, i, j in o["_key"])
         o.pop("_key", None)
         o.pop("score", None)
+    by_mode = dict(bus=opts, metro=mixed)
     return dict(origin=place_name(a), destination=place_name(b), depart=fmt(minute), day=day,
                 origin_point=[a[1], a[2]] if is_place(a) else None,
                 destination_point=[b[1], b[2]] if is_place(b) else None,
                 origin_at=list(coords(a) or []) or None, destination_at=list(coords(b) or []) or None,
-                starts=starts, best_start=(best["legs"][0]["board_key"] if is_place(a) else None),
+                starts=starts, best_start=(best_bus["legs"][0]["board_key"] if is_place(a) and best_bus else None),
                 start=a[4] if is_place(a) and len(a) > 4 else None,
-                options=opts, departure_curve=times, tip=tip,
+                mode=mode, options=by_mode[mode], by_mode=by_mode, counts=dict(bus=len(opts), metro=len(mixed)),
+                compare=compare, departure_curve=times, tip=tip,
                 hidden_low_data=hidden_low_data, only_low_data=only_low_data,
                 note="Crowding from October 2026 e-tickets. Ride times from how long buses really took between "
                      "stops (GPS, October 2026); waits from the live bus feed when it shows the next bus, otherwise "
@@ -801,6 +1026,171 @@ def eta_check(legs: str = Query(..., max_length=400), time: str | None = None, d
     return dict(available=True, legs=out, all_matched=len(matched) == len(out),
                 theirs_total=sum(x["theirs"] for x in matched) if matched else None,
                 ours_total=sum(x["ours"] for x in out))
+
+
+# ---------------------------------------------------------------- metro
+def _metro_on():
+    if not METRO.on:
+        raise HTTPException(503, "Metro data is not loaded")
+
+
+def _metro_line_now(key: str, minute: int, d: int) -> dict:
+    ln = METRO.lines[key]
+    worst = None
+    for s in ln["main"]:
+        seq = s["stops"]
+        for k in range(len(seq) - 1):
+            c = METRO.crowd(key, seq[k], seq[k + 1], minute, d)
+            if c and c["index"] is not None and (worst is None or c["index"] > worst["index"]):
+                worst = dict(c, a=METRO.stations[seq[k]]["name"], b=METRO.stations[seq[k + 1]]["name"])
+    ends = sorted({(METRO.stations[s["stops"][0]]["name"], METRO.stations[s["stops"][-1]]["name"]) for s in ln["main"]})
+    n_st = len({i for s in ln["main"] for i in s["stops"]})
+    return dict(key=key, name=ln["name"], color=ln["color"], coaches=ln["coaches"], stations=n_st,
+                ends=[list(e) for e in ends], crowding=ln["crowding"],
+                crowd=worst["index"] if worst else None, level=worst["level"] if worst else None,
+                busiest=dict(a=worst["a"], b=worst["b"], per_train=worst["per_train"], full=worst["full"]) if worst else None)
+
+
+@app.get("/api/metro/lines")
+def metro_lines(time: str | None = None, day: str | None = None):
+    _metro_on()
+    d = DAY.get(day or default_day(), 0)
+    minute = parse_time(time)
+    order = ["RED", "YELLOW", "BLUE", "GREEN", "VIOLET", "PINK", "MAGENTA", "GRAY", "AIRPORT", "AQUA", "RAPID"]
+    keys = sorted(METRO.lines, key=lambda k: order.index(k) if k in order else 99)
+    return [_metro_line_now(k, minute, d) for k in keys]
+
+
+@app.get("/api/metro/line/{key}")
+def metro_line(key: str, time: str | None = None, day: str | None = None):
+    _metro_on()
+    key = key.upper()
+    if key not in METRO.lines:
+        raise HTTPException(404, "Unknown metro line")
+    d = DAY.get(day or default_day(), 0)
+    minute = parse_time(time)
+    head = _metro_line_now(key, minute, d)
+    dirs = []
+    for s in METRO.lines[key]["main"]:
+        seq = s["stops"]
+        stretch = [METRO.crowd(key, seq[k], seq[k + 1], minute, d) for k in range(len(seq) - 1)]
+        by_slot = [[(METRO.crowd(key, seq[k], seq[k + 1], m, d) or {}).get("index") for k in range(len(seq) - 1)]
+                   for m in range(300, 1380, 30)]
+        dirs.append(dict(towards=METRO.stations[seq[-1]]["name"], origin=METRO.stations[seq[0]]["name"],
+                         stops=[METRO.brief(METRO.stations[i]) for i in seq],
+                         shape=dict(segments=_metro_segments(s.get("path"), seq), stops=[[METRO.stations[i]["lat"], METRO.stations[i]["lon"]] for i in seq]),
+                         segments=[(c or {}).get("index") for c in stretch],
+                         per_train=[(c or {}).get("per_train") for c in stretch],
+                         segments_by_slot=by_slot))
+    curve = METRO.day_curve(key, d)
+    active = [c for c in curve if c.get("index") is not None and 360 <= c["minute"] <= 1350]
+    best = min(active, key=lambda c: c["index"]) if active else None
+    worst = max(active, key=lambda c: c["index"]) if active else None
+    h = int(minute // 60) % 24
+    trains_now = max((e["trains"][h] for (l, a, b), e in METRO.edges.items() if l == key), default=0)
+    return dict(line=head, directions=dirs, hourly=[c.get("index") for c in curve], slot=fmt(minute),
+                best_time=fmt(best["minute"]) if best else None, best_crowd=best["index"] if best else None,
+                worst_time=fmt(worst["minute"]) if worst else None, worst_crowd=worst["index"] if worst else None,
+                trains_per_hour=int(trains_now), every=round(60 / trains_now, 1) if trains_now else None)
+
+
+def _metro_segments(path, seq):
+    """Cut a line's drawn path into one piece per stretch between stations."""
+    pts = [(METRO.stations[i]["lat"], METRO.stations[i]["lon"]) for i in seq]
+    if not path or len(path) < 2:
+        return [[list(pts[k]), list(pts[k + 1])] for k in range(len(pts) - 1)]
+    P = np.array(path)
+    cut = [int(np.argmin(((P - np.array(p)) ** 2).sum(1))) for p in pts]
+    for k in range(1, len(cut)):                     # keep cuts in order along the path
+        cut[k] = max(cut[k], cut[k - 1])
+    out = []
+    for k in range(len(pts) - 1):
+        a, b = cut[k], cut[k + 1]
+        seg = [list(pts[k])] + [list(map(float, x)) for x in P[a + 1:b]] + [list(pts[k + 1])]
+        out.append(seg)
+    return out
+
+
+@app.get("/api/metro/stations")
+def metro_stations(q: str = "", limit: int = 8):
+    _metro_on()
+    if q.strip():
+        return METRO.search(q, limit)
+    top = sorted(METRO.stations.values(), key=lambda s: -s["volume"])[:limit]
+    return [METRO.brief(s) for s in top]
+
+
+@app.get("/api/metro/station/{key}")
+def metro_station(key: str, time: str | None = None, day: str | None = None):
+    _metro_on()
+    s = METRO.station(key)
+    if not s:
+        raise HTTPException(404, "Unknown metro station")
+    d = DAY.get(day or default_day(), 0)
+    dk = ("wk", "sat", "sun")[d]
+    minute = parse_time(time)
+    ent, ext = s.get("entries", {}).get(dk), s.get("exits", {}).get(dk)
+    trains = []
+    for (line, a, b), e in METRO.edges.items():
+        if a == s["id"]:
+            c = METRO.crowd(line, a, b, minute, d)
+            ln = METRO.lines[line]
+            trains.append(dict(line=line, line_name=ln["name"], color=ln["color"], towards=METRO._towards(line, a, b),
+                               next=METRO.stations[b]["name"], crowd=(c or {}).get("index"), level=(c or {}).get("level"),
+                               per_train=(c or {}).get("per_train"), full=(c or {}).get("full"), seat=(c or {}).get("seat"),
+                               every=round(60 / c["trains"], 1) if c and c.get("trains") else None))
+    trains.sort(key=lambda t: (t["line_name"], t["towards"]))
+    near_bus = []
+    km = _hav_km(s["lat"], s["lon"], _PT_ARR[:, 0], _PT_ARR[:, 1])
+    for i in np.argsort(km)[:12]:
+        if km[i] > 0.5:
+            break
+        k = _PT_KEYS[i]
+        if STOPS[k]["name"] not in {x["name"] for x in near_bus}:
+            near_bus.append(dict(key=k, name=STOPS[k]["name"], walk_m=int(round(km[i] * 1000, -1)),
+                                 routes=len({r for r, _ in STOP_ROUTES.get(k, [])})))
+    hour = lambda arr: max(range(24), key=lambda h: arr[h]) if arr else None
+    return dict(METRO.brief(s), entries=ent, exits=ext, slot=fmt(minute),
+                busiest_entry_hour=hour(ent), busiest_exit_hour=hour(ext),
+                daily=(sum(ent) if ent else None), trains=trains, bus_stops=near_bus[:6],
+                crowding=any(METRO.lines[l]["crowding"] for l in s["lines"]))
+
+
+@app.get("/api/metro/trip")
+def metro_trip(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="to"),
+               time: str | None = None, day: str | None = None):
+    _metro_on()
+    a, b = METRO.station(origin), METRO.station(dest)
+    if not a or not b:
+        raise HTTPException(404, "Unknown metro station")
+    d = DAY.get(day or default_day(), 0)
+    minute = parse_time(time)
+    t = METRO.trip(a["id"], b["id"], minute, d)
+    if not t:
+        raise HTTPException(404, "No metro trip between these stations")
+    return t
+
+
+# ---------------------------------------------------------------- feeder bus plan (Problem 4)
+_fp = ROOT / "data" / "feeder_plan.json"
+FEEDER = json.loads(_fp.read_text()) if _fp.exists() else None
+
+
+@app.get("/api/feeder")
+def feeder_plan():
+    """The feeder bus plan: rules, summary, stations considered, every route with its checks."""
+    if not FEEDER:
+        raise HTTPException(503, "The feeder plan is not built")
+    return FEEDER
+
+
+@app.get("/api/feeder/gtfs")
+def feeder_gtfs():
+    """The plan as a GTFS feed (frequency-based), ready for any GTFS tool or journey planner."""
+    z = ROOT / "data" / "feeder_gtfs.zip"
+    if not z.exists():
+        raise HTTPException(503, "The feeder plan is not built")
+    return FileResponse(z, media_type="application/zip", filename="seat-signal-feeder-gtfs.zip")
 
 
 @app.get("/api/route/{rid}")
@@ -977,6 +1367,7 @@ def validation():
     if v["runtimes"]:
         v["runtimes"]["tickets_share"] = round(sum(ROUTES[k]["tickets"] for k in TRAVEL.rt.by if k in ROUTES) / tot, 4)
         v["runtimes"]["routes"] = len(TRAVEL.rt.by)
+    v["metro"] = dict(METRO.check, stations=len(METRO.stations), lines=len(METRO.lines)) if METRO.on else None
     return v
 
 
