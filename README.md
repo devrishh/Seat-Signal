@@ -29,7 +29,7 @@ Live bus positions need a Delhi Transport Stack API key for the GTFS-RT feed: pu
 
 The map background needs an internet connection; everything else works offline. It is chosen in `frontend/basemap.js`, best first:
 
-1. **Google's road map** ([Map Tiles API](https://developers.google.com/maps/documentation/tile)) when a Google key is set. It is restyled in Seat Signal's colours by day and by night, uses sharper tiles on high-resolution screens, shows Hindi labels when the app is in Hindi, and has a **Traffic** button on every map that lays Google's live traffic under the crowd lines. Google's logo and copyright stay on the map.
+1. **Google's road map** ([Maps JavaScript API](https://developers.google.com/maps/documentation/javascript), shown under the Leaflet maps by [GoogleMutant](https://gitlab.com/IvanSanchez/Leaflet.GridLayer.GoogleMutant), bundled in `frontend/vendor/googlemutant`) when a Google key is set. It is restyled in Seat Signal's colours by day and by night, is sharp on high-resolution screens, shows Hindi labels when the app is in Hindi, and has a **Traffic** button on every map that lays Google's live traffic under the crowd lines. Google's logo and copyright stay on the map.
 2. **CARTO**'s light and dark maps when a CARTO key is set.
 3. **OpenStreetMap**'s own tiles otherwise.
 
@@ -40,7 +40,7 @@ If one refuses (bad key, billing off, quota used up), the map steps down to the 
 | Google | `google_maps_key.txt` | `GOOGLE_MAPS_KEY` |
 | CARTO | `carto_key.txt` | `CARTO_KEY` |
 
-Browsers send these keys with every map tile, so visitors can see them by design. Restrict the Google key in the Google Cloud console to your site's addresses (for example `https://dtc-seat-signal.vercel.app/*` and `http://localhost:8000/*`) and to the Map Tiles API only, and set a daily quota.
+Browsers send these keys with every map tile, so visitors can see them by design. Restrict the Google key in the Google Cloud console to your site's addresses (for example `https://dtc-seat-signal.vercel.app/*` and `http://localhost:8000/*`) and to the Maps JavaScript API only, and set a daily quota.
 
 ### Hosting
 
@@ -125,5 +125,5 @@ index.py             entry point for Vercel
 
 - ONDC bus e-ticketing and DTC bus GPS, Delhi, October 2026: Transport Stack and IIIT Delhi.
 - Delhi bus GTFS static, feed version 32 (DTC and DIMTS), from Delhi Transport Stack.
-- Maps: [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), with Google Maps tiles (Map Tiles API), or CARTO basemap tiles of © OpenStreetMap contributors, or OpenStreetMap tiles.
+- Maps: [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), with Google Maps (Maps JavaScript API, through GoogleMutant, Beer-ware licence), or CARTO basemap tiles of © OpenStreetMap contributors, or OpenStreetMap tiles.
 - Fonts: Hanken Grotesk and Archivo, SIL Open Font License.
