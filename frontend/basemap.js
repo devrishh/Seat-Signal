@@ -207,6 +207,7 @@ const Basemap = (() => {
       Layers.refresh(map);
     },
     refresh(map) {
+      document.documentElement.classList.toggle("sat-view", kind() === "sat");   // glass controls frost up over photos
       const d = map._layersCtl?.getContainer(); if (!d) return;
       d.querySelectorAll("[data-kind]").forEach((b) => { const on = b.dataset.kind === kind(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
       const t = d.querySelector("[data-traffic]"), g = Traffic.base(map);
