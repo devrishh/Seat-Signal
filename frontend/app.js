@@ -242,6 +242,11 @@ function myLocation() {
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
   });
 }
+/* Suggestions follow the Bus | Metro choice (input.dataset.od marks a field that does): bus stops or
+   metro stations, then places. A station is used as a place at the station, so both modes can plan from it. */
+const stationItem = (m) => ({ kind: "station", key: placeKey(m.lat, m.lon, m.name), name: m.name,
+  subHTML: (m.line_names || []).map((n, k) => lineChip({ name: n, color: m.line_colors[k] })).join("") });
+const metroField = (input) => !!input.dataset.od && planMode === "metro";
 function autocomplete(input, onPick, { gps = false } = {}) {
   const fieldEl = input.closest(".field"), inputEl = input.closest(".input");
   const box = document.createElement("div"); box.className = "suggest card"; box.setAttribute("role", "listbox");
@@ -263,22 +268,22 @@ function autocomplete(input, onPick, { gps = false } = {}) {
     input.value = s.name; input.dataset.key = s.key; onPick?.(s);
   };
   const row = (s, i) => {
-    const icon = s.kind === "gps" ? IC.locate : s.kind === "place" ? IC.place : IC.pin;
-    const sub = s.kind ? s.sub : `${plural(s.routes, "route")} · ${inr(s.volume)} trips in October`;
-    return `<button type="button" role="option" id="${box.id}-${i}" aria-selected="${i === hl}" tabindex="-1" class="row ${i === hl ? "hl" : ""}${s.kind === "gps" ? " gps" : ""}" data-i="${i}"><span class="pin">${icon}</span><span class="row-main"><b>${esc(s.name)}</b><small>${esc(sub)}</small></span></button>`;
+    const icon = s.kind === "gps" ? IC.locate : s.kind === "place" ? IC.place : s.kind === "station" ? IC.metro : IC.pin;
+    const sub = s.subHTML ?? esc(s.kind ? s.sub : `${plural(s.routes, "route")} · ${inr(s.volume)} trips in October`);
+    return `<button type="button" role="option" id="${box.id}-${i}" aria-selected="${i === hl}" tabindex="-1" class="row ${i === hl ? "hl" : ""}${s.kind === "gps" ? " gps" : ""}${s.kind === "station" ? " station" : ""}" data-i="${i}"><span class="pin">${icon}</span><span class="row-main"><b>${esc(s.name)}</b><small>${sub}</small></span></button>`;
   };
   const draw = () => {
     const q = input.value.trim();
-    const top = gps ? [GPS] : [];
+    const top = gps ? [{ ...GPS, sub: metroField(input) ? "We'll find the stations near you" : GPS.sub }] : [];
     items = [...top, ...stops, ...places];
     if (!items.length && !q) return close();
     hl = Math.max(0, Math.min(hl, items.length - 1));
     const group = (t) => `<div class="suggest-group t-caption">${t}</div>`;
     const o = top.length;
     box.innerHTML = top.map(row).join("")
-      + (stops.length ? group("Bus stops") + stops.map((s, i) => row(s, i + o)).join("") : "")
+      + (stops.length ? group(stops[0].kind === "station" ? "Metro stations" : "Bus stops") + stops.map((s, i) => row(s, i + o)).join("") : "")
       + (places.length ? group("Places") + places.map((s, i) => row(s, i + o + stops.length)).join("") + `<div class="suggest-credit t-caption">Places © OpenStreetMap contributors</div>` : "")
-      + (q && !stops.length && !places.length ? `<div class="row-empty">No stop or place by that name. Try part of it, such as "Saket".</div>` : "");
+      + (q && !stops.length && !places.length ? `<div class="row-empty">${metroField(input) ? "No station or place by that name. Try part of it, such as \"Rajiv\"." : "No stop or place by that name. Try part of it, such as \"Saket\"."}</div>` : "");
     $$("[data-i]", box).forEach((b) => (b.onmousedown = (e) => { e.preventDefault(); pick(items[+b.dataset.i]); }));
     box.classList.add("show"); input.setAttribute("aria-expanded", "true");
     if (items.length) input.setAttribute("aria-activedescendant", `${box.id}-${hl}`); else input.removeAttribute("aria-activedescendant");
@@ -289,7 +294,9 @@ function autocomplete(input, onPick, { gps = false } = {}) {
     if (!q) { stops = []; places = []; hl = 0; return draw(); }
     timer = setTimeout(async () => {
       ctl = new AbortController(); const mine = ctl;
-      try { stops = await api(`/api/stops?q=${enc(q)}&limit=6`); } catch { stops = []; }
+      try {
+        stops = metroField(input) ? (await api(`/api/metro/stations?q=${enc(q)}&limit=6`)).map(stationItem) : await api(`/api/stops?q=${enc(q)}&limit=6`);
+      } catch { stops = []; }
       if (mine.signal.aborted) return;
       places = []; hl = stops.length && gps ? 1 : 0; draw();
       if (q.length >= 3) {
@@ -316,7 +323,9 @@ function autocomplete(input, onPick, { gps = false } = {}) {
 async function stopFromInput(input) {
   if (input.dataset.key) return { key: input.dataset.key, name: input.value };
   if (!input.value.trim()) return null;
-  let [s] = await api(`/api/stops?q=${enc(input.value)}&limit=1`);
+  let [s] = metroField(input)
+    ? (await api(`/api/metro/stations?q=${enc(input.value)}&limit=1`).catch(() => [])).map(stationItem)
+    : await api(`/api/stops?q=${enc(input.value)}&limit=1`);
   if (!s) { try { [s] = await searchPlaces(input.value.trim()); } catch {} }     // no stop by that name: the best matching place
   if (s) { input.value = s.name; input.dataset.key = s.key; }
   return s || null;
@@ -331,8 +340,9 @@ function odForm({ prefix, from, to }) {
     <button type="button" class="swap quiet t-small-strong" id="${prefix}-swap">${IC.swap}Swap</button>
     ${field(`${prefix}-to`, "To", "Stop or place", IC.pin)}`;
 }
-function wireOD(prefix, { from, to } = {}) {
+function wireOD(prefix, { from, to, modal = prefix !== "b" } = {}) {
   const fi = $(`#${prefix}-from`), ti = $(`#${prefix}-to`);
+  if (modal) { fi.dataset.od = "from"; ti.dataset.od = "to"; fi.placeholder = PH[planMode][0]; ti.placeholder = PH[planMode][1]; }   // Best time stays with buses
   autocomplete(fi, () => !ti.dataset.key && ti.focus(), { gps: true }); autocomplete(ti);
   setStop(fi, from); setStop(ti, to);
   $(`#${prefix}-swap`).onclick = () => {
@@ -421,124 +431,11 @@ const allStops = () => (stopsCache ||= api("/api/stops/map").then((rows) => {
 const mapsReady = () => typeof L !== "undefined";
 
 const isDark = () => document.documentElement.dataset.theme === "dark";
-const tileUrl = (key) => `https://{s}.basemaps.cartocdn.com/${isDark() ? "dark_all" : "light_all"}/{z}/{x}/{y}{r}.png${key ? `?key=${encodeURIComponent(key)}` : ""}`;
-/* Without a CARTO key (running on your own computer, say) CARTO's tiles refuse to load, so the map uses
-   OpenStreetMap's own tiles instead, toned down to match. A key that is refused (one locked to the live
-   site's address) falls back the same way after a few failed tiles. */
-const OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-function baseTiles(key) {
-  const tl = L.tileLayer(key ? tileUrl(key) : OSM_TILES, {
-    subdomains: "abcd", maxZoom: 19, className: key ? "carto-tiles" : "osm-tiles",
-    attribution: key ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>' : OSM_ATTR,
-  });
-  tl._osm = !key;
-  if (key) {
-    let bad = 0;
-    tl.on("tileerror", () => {
-      if (tl._osm || ++bad < 3) return;
-      tl._osm = true;
-      const m = tl._map;
-      if (m) { baseTiles("").addTo(m); m.removeLayer(tl); }
-    });
-  }
-  return tl;
-}
-/* Google's roadmap tiles (Map Tiles API) when a Google key is set: the browser opens a tile session
-   (one per theme and language, kept for its two weeks), styled quiet by day and dark by night so the
-   crowd colours lead. Google's copyright for the area in view and its logo stay on the map, as its terms
-   require. If Google refuses (key, billing, quota), the map falls back to CARTO, then OpenStreetMap. */
-const G_STYLE = {
-  light: [
-    { featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] },
-    { featureType: "poi.park", elementType: "geometry", stylers: [{ saturation: -45 }] },
-    { featureType: "transit", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-    { featureType: "road", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-    { featureType: "landscape", elementType: "geometry", stylers: [{ saturation: -60 }, { lightness: 8 }] },
-  ],
-  dark: [
-    { elementType: "geometry", stylers: [{ color: "#1b222c" }] },
-    { elementType: "labels.text.fill", stylers: [{ color: "#8b98a9" }] },
-    { elementType: "labels.text.stroke", stylers: [{ color: "#131920" }] },
-    { featureType: "road", elementType: "geometry", stylers: [{ color: "#2a3442" }] },
-    { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#171d25" }] },
-    { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#364253" }] },
-    { featureType: "water", elementType: "geometry", stylers: [{ color: "#0e1823" }] },
-    { featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] },
-    { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#18251f" }] },
-    { featureType: "transit", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-    { featureType: "road", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-  ],
-};
-let googleDown = false;              // refused once this visit: don't keep asking
-const gCacheKey = (key) => `ss-gtiles-${isDark() ? "dark" : "light"}-${document.documentElement.lang === "hi" ? "hi" : "en"}-${key.slice(-6)}`;
-async function googleSession(key) {
-  const ck = gCacheKey(key);
-  try { const c = JSON.parse(localStorage.getItem(ck) || "null"); if (c && c.exp * 1000 > Date.now() + 3600e3) return c.s; } catch {}
-  const hi = document.documentElement.lang === "hi";
-  const r = await fetch(`https://tile.googleapis.com/v1/createSession?key=${encodeURIComponent(key)}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mapType: "roadmap", language: hi ? "hi-IN" : "en-IN", region: "IN", styles: G_STYLE[isDark() ? "dark" : "light"] }),
-  });
-  if (!r.ok) throw new Error(`Google tiles: ${r.status}`);
-  const j = await r.json();
-  if (!j.session) throw new Error("Google tiles: no session");
-  try { localStorage.setItem(ck, JSON.stringify({ s: j.session, exp: +j.expiry || Date.now() / 1000 + 86400 })); } catch {}
-  return j.session;
-}
-const GoogleLogo = L.Control?.extend?.({
-  options: { position: "bottomleft" },
-  onAdd() {
-    const d = L.DomUtil.create("div", "g-logo");
-    d.innerHTML = `<img src="https://maps.gstatic.com/mapfiles/api-3/images/google_white5.png" alt="Google" width="66" height="26">`;
-    d.firstChild.onerror = () => { d.textContent = "Google"; d.classList.add("g-logo-text"); };
-    return d;
-  },
-});
-function googleTiles(cfg, session) {
-  const key = cfg.google_key;
-  const tl = L.tileLayer(`https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${session}&key=${encodeURIComponent(key)}`,
-    { maxZoom: 19, className: "google-tiles", attribution: "Google" });
-  tl._google = true;
-  let bad = 0, timer = null, credit = "Google", logo = null, lastQ = "";
-  const showCredit = (txt) => {
-    const m = tl._map; if (!m || txt === credit) return;
-    m.attributionControl.removeAttribution(credit); credit = txt; tl.options.attribution = txt; m.attributionControl.addAttribution(txt);
-  };
-  const askCredit = () => {               // the copyright line for what's on screen, from Google's viewport info
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      const m = tl._map; if (!m) return;
-      const b = m.getBounds(), cl = (v) => Math.max(-89.9, Math.min(89.9, v)).toFixed(3), cw = (v) => Math.max(-179.9, Math.min(179.9, v)).toFixed(3);
-      const qs = `zoom=${Math.round(m.getZoom())}&north=${cl(b.getNorth())}&south=${cl(b.getSouth())}&east=${cw(b.getEast())}&west=${cw(b.getWest())}`;
-      if (qs === lastQ) return; lastQ = qs;
-      try {
-        const j = await (await fetch(`https://tile.googleapis.com/tile/v1/viewport?session=${session}&key=${encodeURIComponent(key)}&${qs}`)).json();
-        if (j.copyright) showCredit(/google/i.test(j.copyright) ? esc(j.copyright) : `${esc(j.copyright)} · Google`);
-      } catch {}
-    }, 500);
-  };
-  tl.on("add", () => { const m = tl._map; m.on("moveend", askCredit); askCredit(); if (GoogleLogo) logo = new GoogleLogo().addTo(m); });
-  tl.onRemove = function (m) { m.off("moveend", askCredit); logo?.remove(); logo = null; clearTimeout(timer); L.TileLayer.prototype.onRemove.call(this, m); };
-  tl.on("tileerror", () => {
-    if (tl._swapped || ++bad < 3) return;
-    tl._swapped = true; googleDown = true;
-    try { localStorage.removeItem(gCacheKey(key)); } catch {}
-    const m = tl._map;
-    if (m) { baseTiles(cfg.carto_key).addTo(m); m.removeLayer(tl); }
-  });
-  return tl;
-}
-async function baseLayer(cfg) {
-  if (cfg.google_key && !googleDown) {
-    try { return googleTiles(cfg, await googleSession(cfg.google_key)); } catch { googleDown = true; }
-  }
-  return baseTiles(cfg.carto_key);
-}
+/* The map background (Google, CARTO or OpenStreetMap) lives in basemap.js. */
 function makeMap(el, { center = DELHI, zoom = 11 } = {}) {
   if (!mapsReady() || !el) { if (el) el.innerHTML = `<div class="state"><b class="t-strong">Map unavailable</b><p>The map library didn't load.</p></div>`; return null; }
   const m = L.map(el, { center, zoom, zoomSnap: 0.5, scrollWheelZoom: false, attributionControl: true });   // lines as SVG: only the lines catch taps, stops below stay tappable
-  mapConfig().then((cfg) => alive(m) && baseLayer(cfg)).then((tl) => tl && alive(m) && tl.addTo(m));
+  mapConfig().then((cfg) => alive(m) && Basemap.attach(m, cfg, () => alive(m)));
   m.attributionControl.setPrefix(false);
   // wheel zoom only once someone has clicked into the map, so the page still scrolls
   m.once("focus click", () => m.scrollWheelZoom.enable());
@@ -687,7 +584,8 @@ async function pageHome() {
     <div class="home-top">
       <form class="card plan-card" id="home-form" novalidate>
         <h1 class="t-title">Where are you going?</h1>
-        <div class="plan-grid">${odForm({ prefix: "h" })}${goPair()}</div>
+        ${modeSlide()}
+        <div class="plan-grid">${odForm({ prefix: "h" })}${goBtn()}</div>
         <div class="chips-row try"><span class="t-small muted">Try</span>${TRY_TRIPS.map(([a, b, t]) => `<a class="chip" href="#/plan?from=${enc(a)}&to=${enc(b)}">${t}</a>`).join("")}</div>
       </form>
       <div class="card live-card" id="live-card">${loading}</div>
@@ -706,8 +604,8 @@ async function pageHome() {
     <div class="two-col" id="home-lists"></div>
   </div>`;
   const submit = wireOD("h");
-  wireGo($("#home-form"));
-  $("#home-form").onsubmit = async (e) => { e.preventDefault(); const go = takeGo(); const r = await submit(); if (r) location.hash = `#/plan?from=${enc(r.from.key)}&to=${enc(r.to.key)}${go === "metro" ? "&mode=metro" : ""}`; };
+  wireModeSlide($("#home-form"));
+  $("#home-form").onsubmit = async (e) => { e.preventDefault(); const r = await submit(); if (r) location.hash = `#/plan?from=${enc(r.from.key)}&to=${enc(r.to.key)}${planMode === "metro" ? "&mode=metro" : ""}`; };
   try {
     const p = await api(`/api/pulse?${q()}`);
     const slot = Math.floor(state.minute / 30) - 10;
@@ -736,27 +634,48 @@ const tile = (href, icon, title, sub) => `<a class="tile" href="${href}"><span c
 /* Trips are by bus unless you switch to the metro: the bus list is what Seat Signal is for,
    the metro is one tap away with its own cards (and buses to and from the station where needed). */
 let planMode = "bus";
-/* Two equal buttons: Show buses | Show metro. Enter in a field keeps the mode you're in
-   (the browser "clicks" the first button for it, so the choice is read from a real press). */
+/* Bus | Metro is chosen once, with a slide at the top of the trip form. It decides what the search
+   suggests (bus stops or metro stations, with places either way), what the button says, and which trips
+   are shown. The slide above the results is the same choice, with each side's time and fare on it. */
 const GO_LABEL = { bus: "Show buses", metro: "Show metro" };
-const goPair = () => `<div class="go-pair" role="group" aria-label="Show trips">
-  <button class="btn primary" type="submit" data-go="bus">${IC.bus}<span>${GO_LABEL.bus}</span></button>
-  <button class="btn primary" type="submit" data-go="metro">${IC.metro}<span>${GO_LABEL.metro}</span></button></div>`;
-let goPick = null;
-function wireGo(form) {
-  $$("[data-go]", form).forEach((b) => {
-    b.addEventListener("pointerdown", () => (goPick = b.dataset.go));
-    b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") goPick = b.dataset.go; });
+const PH = { bus: ["Bus stop, place or your location", "Bus stop or place"], metro: ["Metro station, place or your location", "Metro station or place"] };
+const modeSlide = () => `<div class="plan-switch mode-slide" role="radiogroup" aria-label="Travelling by" data-on="${planMode}"><span class="ps-thumb" aria-hidden="true"></span>${["bus", "metro"].map((m) =>
+  `<button type="button" role="radio" class="${planMode === m ? "on" : ""}" aria-checked="${planMode === m}" data-tmode="${m}"><span class="ps-top">${IC[m]}<b>${m === "bus" ? "Bus" : "Metro"}</b></span></button>`).join("")}</div>`;
+const goBtn = () => `<button class="btn primary go-one" type="submit" data-go>${IC[planMode]}<span>${GO_LABEL[planMode]}</span></button>`;
+function showMode(m) {                         // the choice, shown everywhere on the page at once
+  $$(".suggest.show").forEach((b) => b.classList.remove("show"));
+  $$(".plan-switch").forEach((sw) => {
+    sw.dataset.on = m;
+    $$("[data-pmode], [data-tmode]", sw).forEach((x) => {
+      const on = (x.dataset.pmode || x.dataset.tmode) === m;
+      x.classList.toggle("on", on); x.setAttribute(x.dataset.tmode ? "aria-checked" : "aria-selected", on);
+    });
   });
+  $$("[data-go]").forEach((b) => { if (!b.disabled) b.innerHTML = `${IC[m]}<span>${GO_LABEL[m]}</span>`; });
+  $$("input[data-od]").forEach((i) => (i.placeholder = PH[m][i.dataset.od === "from" ? 0 : 1]));
 }
-const takeGo = () => { const m = goPick || planMode; goPick = null; return m; };
+let planFT = null;                             // from and to of the results on screen
+function chooseMode(m) {
+  if (m === planMode) return;
+  planMode = m;
+  const onPlan = location.hash.startsWith("#/plan");
+  if (onPlan) setPlanMode(m);
+  showMode(m);
+  if (onPlan && lastPlan?.by_mode && planFT) {   // results are here: slide, then swap the cards in
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setTimeout(() => { renderPlan(lastPlan, ...planFT); wireStarts(lastPlan); }, still ? 0 : 200);
+  }
+}
+const wireModeSlide = (root = document) => $$("[data-tmode]", root).forEach((b) => (b.onclick = () => chooseMode(b.dataset.tmode)));
 async function pagePlan(params) {
   planMode = params.get("mode") === "metro" ? "metro" : "bus";
+  lastPlan = null; planFT = null;              // results from an earlier trip don't belong to this page
   view.innerHTML = `<div class="page">
     <div class="page-head"><div><h1 class="t-title">Plan a trip</h1><p class="t-small muted">Compare buses and the metro by travel time and how crowded they'll be.</p></div></div>
     <div class="split">
       <div class="side">
         <form class="card form-card" id="plan-form" novalidate>
+          ${modeSlide()}
           ${odForm({ prefix: "p" })}
           <p class="t-small-strong label">Leaving</p>
           <div class="segmented" id="seg-when"><button type="button" data-v="now">Now</button><button type="button" data-v="later">Later</button></div>
@@ -766,7 +685,7 @@ async function pagePlan(params) {
           </div>
           <p class="t-small-strong label">Sort by</p>
           <div class="segmented" id="seg-prefer"><button type="button" data-v="balanced">Balanced</button><button type="button" data-v="fastest">Soonest</button><button type="button" data-v="comfort">Calmest</button><button type="button" data-v="cheapest">Cheapest</button></div>
-          ${goPair()}
+          ${goBtn()}
         </form>
         <div id="plan-map-home"><div class="card map-card" id="plan-map-card">
           <div class="map-head"><span class="t-small-strong" id="plan-map-title">Pick stops on the map</span><button type="button" class="link t-small-strong" id="near-me">Near me</button></div>
@@ -802,20 +721,16 @@ async function pagePlan(params) {
   }
   setupPlanMap();
   stickSide($(".side"));
-  wireGo($("#plan-form"));
+  wireModeSlide($("#plan-form"));
   $("#plan-form").onsubmit = async (e) => {
-    e.preventDefault(); const go = takeGo(); const r = await submit(); if (!r) return;
-    const switched = go !== planMode;
-    if (switched) setPlanMode(go);
+    e.preventDefault(); const r = await submit(); if (!r) return;
     let when = "";
     if (whenMode === "later") {
       if (!/^\d{1,2}:\d{2}$/.test(ti.value)) { fieldError(ti, "Choose a time."); return; }
       when = `&time=${ti.value}&day=${pday}`;
     }
     const target = `#/plan?from=${enc(r.from.key)}&to=${enc(r.to.key)}${when}${planMode === "metro" ? "&mode=metro" : ""}`;
-    if (location.hash !== target) location.hash = target;
-    else if (switched && lastPlan?.by_mode) { renderPlan(lastPlan, r.from.key, r.to.key); wireStarts(lastPlan); }   // same trip, other mode: already here
-    else runPlan(r.from.key, r.to.key);
+    if (location.hash === target) runPlan(r.from.key, r.to.key); else location.hash = target;
   };
   if (f && t) { saveRecent(f, t); runPlan(f.key, t.key); }
 }
@@ -976,14 +891,14 @@ async function runPlan(from, to) {
   tripShown = -1; placePlanMap(-1);            // take the map out of the old cards before replacing them
   res.innerHTML = loading;
   const gos = $$("#plan-form [data-go]");
-  gos.forEach((b) => { b.disabled = true; if (b.dataset.go === planMode) b.innerHTML = `<span class="spinner"></span><span>${planMode === "metro" ? "Finding metro" : "Finding buses"}</span>`; });
+  gos.forEach((b) => { b.disabled = true; b.innerHTML = `<span class="spinner"></span><span>${planMode === "metro" ? "Finding metro" : "Finding buses"}</span>`; });
   try {
     const start = new URLSearchParams(location.hash.split("?")[1] || "").get("start");
     const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}&mode=${planMode}${start && isPlace(from) && planMode === "bus" ? `&start=${enc(start)}` : ""}`);
     renderPlan(p, from, to);
     wireStarts(p);
   } catch (e) { res.innerHTML = errorBox(e.message); }
-  gos.forEach((b) => { b.disabled = false; b.innerHTML = `${IC[b.dataset.go]}<span>${GO_LABEL[b.dataset.go]}</span>`; });
+  gos.forEach((b) => { b.disabled = false; b.innerHTML = `${IC[planMode]}<span>${GO_LABEL[planMode]}</span>`; });
 }
 
 /* Stops with the stretch to the next stop coloured by how full the bus usually is there.
@@ -1075,23 +990,12 @@ function setPlanMode(m) {
   if (m === "metro") parts.push("mode=metro");
   history.replaceState(null, "", `${path}?${parts.join("&")}`);     // same page: no reload of the form or the map
 }
-function wirePlanSwitch(from, to) {
-  $$("[data-pmode]").forEach((b) => (b.onclick = () => {
-    const m = b.dataset.pmode;
-    if (m === planMode || !lastPlan?.by_mode) return;
-    setPlanMode(m);
-    const sw = $(".plan-switch");
-    if (sw) {                                   // slide first, then swap the cards in
-      sw.dataset.on = m;
-      $$("[data-pmode]", sw).forEach((x) => { x.classList.toggle("on", x.dataset.pmode === m); x.setAttribute("aria-selected", x.dataset.pmode === m); });
-    }
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    setTimeout(() => { renderPlan(lastPlan, from, to); wireStarts(lastPlan); }, still ? 0 : 200);
-  }));
+function wirePlanSwitch() {
+  $$("[data-pmode]").forEach((b) => (b.onclick = () => chooseMode(b.dataset.pmode)));
 }
 function renderPlan(p, from, to) {
   const res = $("#results");
-  lastPlan = p;
+  lastPlan = p; planFT = [from, to];
   if (p.by_mode) p.options = p.by_mode[planMode] || [];
   if (tripLayer && alive(planMap)) { tripShown = -1; placePlanMap(-1); clearRides(tripLayer); planMap.getPane("stops")?.classList.remove("faded"); $("#plan-map-title").textContent = "Pick stops on the map"; }
   if (!p.options.length) {
@@ -1860,15 +1764,9 @@ function paintTheme(t) {
   $('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#0E131A" : "#FFFFFF");
   const b = $("#theme-btn");
   if (b) { b.setAttribute("aria-pressed", t === "dark"); b.setAttribute("aria-label", t === "dark" ? "Switch to day mode" : "Switch to night mode"); b.title = b.getAttribute("aria-label"); }
-  // a fresh tile layer, not setUrl: Leaflet's redraw asks for half-zoom tiles (10.5/…) on maps at a half zoom
   mapConfig().then((cfg) => liveMaps.forEach((m) => {
-    const old = [];
-    m.eachLayer((l) => {
-      if (l instanceof L.TileLayer) { if (!l._osm) old.push(l); }      // OpenStreetMap tiles change with the theme in CSS
-      else if (l instanceof L.Path && l.options.tone != null) l.setStyle({ color: typeof l.options.tone === "number" ? fillHex(l.options.tone) : css(l.options.tone) });
-    });
-    // Google's night look is its own tile session; CARTO has its own dark tiles. The old tiles stay until the new ones are in
-    old.forEach((l) => baseLayer(cfg).then((n) => { if (!alive(m)) return; n.addTo(m); setTimeout(() => alive(m) && m.removeLayer(l), 400); }));
+    m.eachLayer((l) => { if (l instanceof L.Path && l.options.tone != null) l.setStyle({ color: typeof l.options.tone === "number" ? fillHex(l.options.tone) : css(l.options.tone) }); });
+    Basemap.retheme(m, cfg, () => alive(m));
   }));
 }
 function setTheme(t, from) {

@@ -27,7 +27,20 @@ On some Windows machines `pip.exe` is blocked, which is why the commands use `py
 
 Live bus positions need a Delhi Transport Stack API key for the GTFS-RT feed: put it in `ts_key.txt` (one line, kept out of git) or a `TS_API_KEY` environment variable. Without one, everything else works and the live parts stay hidden. The second opinion from the Transport Stack ETA Calculator uses its own key, in `eta_key.txt` or `TS_ETA_KEY`.
 
-The map background comes from CARTO and needs an internet connection; everything else works offline. If you have a CARTO key, put it in `carto_key.txt` (one line) or in a `CARTO_KEY` environment variable. Without a key the maps still load.
+The map background needs an internet connection; everything else works offline. It is chosen in `frontend/basemap.js`, best first:
+
+1. **Google's road map** ([Map Tiles API](https://developers.google.com/maps/documentation/tile)) when a Google key is set. It is restyled in Seat Signal's colours by day and by night, uses sharper tiles on high-resolution screens, shows Hindi labels when the app is in Hindi, and has a **Traffic** button on every map that lays Google's live traffic under the crowd lines. Google's logo and copyright stay on the map.
+2. **CARTO**'s light and dark maps when a CARTO key is set.
+3. **OpenStreetMap**'s own tiles otherwise.
+
+If one refuses (bad key, billing off, quota used up), the map steps down to the next on its own.
+
+| Key | On your computer (one line, kept out of git) | When hosting |
+| --- | --- | --- |
+| Google | `google_maps_key.txt` | `GOOGLE_MAPS_KEY` |
+| CARTO | `carto_key.txt` | `CARTO_KEY` |
+
+Browsers send these keys with every map tile, so visitors can see them by design. Restrict the Google key in the Google Cloud console to your site's addresses (for example `https://dtc-seat-signal.vercel.app/*` and `http://localhost:8000/*`) and to the Map Tiles API only, and set a daily quota.
 
 ### Hosting
 
@@ -112,5 +125,5 @@ index.py             entry point for Vercel
 
 - ONDC bus e-ticketing and DTC bus GPS, Delhi, October 2026: Transport Stack and IIIT Delhi.
 - Delhi bus GTFS static, feed version 32 (DTC and DIMTS), from Delhi Transport Stack.
-- Maps: [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), with CARTO basemap tiles of © OpenStreetMap contributors.
+- Maps: [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), with Google Maps tiles (Map Tiles API), or CARTO basemap tiles of © OpenStreetMap contributors, or OpenStreetMap tiles.
 - Fonts: Hanken Grotesk and Archivo, SIL Open Font License.

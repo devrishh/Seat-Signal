@@ -912,3 +912,22 @@ p .mline { margin-right: 12px; vertical-align: -1px; }
 /* the trip's big number is time on board; a quiet word says so */
 .ride-on { font-family: "Hanken Grotesk", system-ui, sans-serif; font-stretch: 100%; font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
 .compare-line .cl-note { display: block; margin: 2px 0 0 !important; font-size: 12px; line-height: 16px; color: var(--faint, var(--muted)); }
+
+/* Bus | Metro at the top of the trip form: the same slide as above the results, one line high */
+.mode-slide { margin-bottom: var(--md); }
+.mode-slide button { min-height: 44px; padding: 6px 8px; }
+.plan-card .mode-slide { margin: var(--md) 0 var(--sm); }
+.go-one svg { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.go-one { gap: 8px; }
+/* a metro station in the suggestions: its lines drawn as on the metro map */
+.suggest .row.station small { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.suggest .row.station small .mline { font-size: 12px; font-weight: 500; color: var(--muted); }
+
+/* the Traffic switch on Google maps: a small map control, sign blue when on */
+.map-ctl { margin: 10px 10px 0 0 !important; }
+.map-chip { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.map-chip svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.map-chip.on, [data-theme="dark"] .map-chip.on { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+.map-chip:disabled { opacity: .5; cursor: default; }
+.map-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.traffic-tiles { opacity: .85; }
