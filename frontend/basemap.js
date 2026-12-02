@@ -16,7 +16,11 @@ const Basemap = (() => {
   const OSM_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
   const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
   const CARTO_ATTR = `${OSM_ATTR.replace(" contributors", "")} &copy; <a href="https://carto.com/attributions">CARTO</a>`;
-  const TRAFFIC_KEY = "ss-traffic";
+  const TRAFFIC_KEY = "ss-traffic", KIND_KEY = "ss-map-kind";
+  const kind = () => { try { return localStorage.getItem(KIND_KEY) === "sat" ? "sat" : "map"; } catch { return "map"; } };
+  // satellite without Google: Esri World Imagery, with Esri's place names over it
+  const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services";
+  const ESRI_ATTR = "Imagery &copy; Esri, Maxar, Earthstar Geographics";
   const lang = () => (document.documentElement.lang === "hi" ? "hi" : "en");
   const theme = () => (isDark() ? "dark" : "light");
   let googleDown = false;                     // refused once this visit: don't keep asking
@@ -90,11 +94,12 @@ const Basemap = (() => {
         return said.apply(this, a);
       };
       window.__ssGoogleReady = ok;
-      script(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&language=${lang() === "hi" ? "hi" : "en"}&region=IN&loading=async&callback=__ssGoogleReady`).catch(no);
+      script(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&language=${lang() === "hi" ? "hi" : "en"}&region=IN&libraries=places&loading=async&callback=__ssGoogleReady`).catch(no);
     }).then(() => (L.gridLayer.googleMutant ? null : script("/vendor/googlemutant/Leaflet.GoogleMutant.js"))));
   }
   function googleLayer(cfg) {
-    const tl = L.gridLayer.googleMutant({ type: "roadmap", styles: STYLE[theme()], maxZoom: 19, zIndex: 1 });
+    const sat = kind() === "sat";        // satellite with Google's labels over it ("hybrid"); our colours apply to the road map only
+    const tl = L.gridLayer.googleMutant(sat ? { type: "hybrid", maxZoom: 19, zIndex: 1 } : { type: "roadmap", styles: STYLE[theme()], maxZoom: 19, zIndex: 1 });
     tl._base = "google";
     tl._cfg = cfg;
     return tl;
@@ -117,11 +122,64 @@ const Basemap = (() => {
     return tl;
   }
 
+  function satelliteLayer() {
+    const g = L.layerGroup([
+      L.tileLayer(`${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19, maxNativeZoom: 18, zIndex: 1, attribution: ESRI_ATTR }),
+      L.tileLayer(`${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19, maxNativeZoom: 18, zIndex: 2, opacity: 0.9 }),
+    ]);
+    g._base = "esri";
+    return g;
+  }
+
   async function pick(cfg) {
     if (cfg.google_key && !googleDown) {
       try { await loadGoogle(cfg.google_key); if (!googleDown) return googleLayer(cfg); } catch { googleDown = true; }
     }
-    return fallbackLayer(cfg);
+    return kind() === "sat" ? satelliteLayer() : fallbackLayer(cfg);
+  }
+
+  /* Map | Satellite: a small switch, top left. The choice is remembered and applies to every map. */
+  const Kinds = {
+    add(map, cfg) {
+      if (map._kindBtn) return;
+      const Btn = L.Control.extend({
+        options: { position: "topleft" },
+        onAdd() {
+          const d = L.DomUtil.create("div", "map-ctl map-kinds");
+          d.innerHTML = `<div class="map-seg" role="radiogroup" aria-label="Map style">
+            <button type="button" role="radio" data-kind="map">Map</button><button type="button" role="radio" data-kind="sat">Satellite</button></div>`;
+          L.DomEvent.disableClickPropagation(d);
+          d.querySelectorAll("[data-kind]").forEach((b) => (b.onclick = () => {
+            if (kind() === b.dataset.kind) return;
+            try { localStorage.setItem(KIND_KEY, b.dataset.kind); } catch {}
+            Kinds.mark(map);
+            swapBase(map, cfg);
+          }));
+          return d;
+        },
+      });
+      map._kindBtn = new Btn().addTo(map);
+      // above the Traffic pill
+      const el = map._kindBtn.getContainer(); el.parentNode.prepend(el);
+      Kinds.mark(map);
+    },
+    mark(map) {
+      map._kindBtn?.getContainer()?.querySelectorAll("[data-kind]").forEach((b) => {
+        const on = b.dataset.kind === kind(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
+      });
+    },
+  };
+  function swapBase(map, cfg) {
+    const old = [];
+    map.eachLayer((l) => { if (l._base && !l._gone) old.push(l); });
+    pick(cfg).then((n) => {
+      if (!map._container?.isConnected) return;
+      n.addTo(map);
+      const traffic = old.some((l) => l._traffic);
+      old.forEach((l) => { l._gone = true; setTimeout(() => map.hasLayer(l) && map.removeLayer(l), 300); });
+      if (n._base === "google") { Traffic.add(map); if (traffic || Traffic.on()) Traffic.show(map); }
+      else Traffic.remove(map);
+    });
   }
 
   /* ---------- Live traffic: Google's traffic colours over the map, switched from a button ----------
@@ -166,7 +224,7 @@ const Basemap = (() => {
       if (!map._container?.isConnected) return maps.delete(map);
       map.eachLayer((l) => {
         if (l._base !== "google" || l._gone) return;
-        l._gone = true; Traffic.remove(map); fallbackLayer(l._cfg).addTo(map); map.removeLayer(l);
+        l._gone = true; Traffic.remove(map); (kind() === "sat" ? satelliteLayer() : fallbackLayer(l._cfg)).addTo(map); map.removeLayer(l);
       });
     });
   }
@@ -176,6 +234,7 @@ const Basemap = (() => {
     if (!alive()) return;
     tl.addTo(map); maps.add(map);
     if (tl._base === "google") Traffic.add(map);
+    Kinds.add(map, cfg);
   }
 
   /* Day/night: Google's and CARTO's night looks are their own tiles, so the base layer is replaced (not
@@ -183,7 +242,7 @@ const Basemap = (() => {
      the new ones are in. OpenStreetMap's night look is CSS, and traffic is the same day or night. */
   function retheme(map, cfg, alive = () => true) {
     const old = [];
-    map.eachLayer((l) => { if (l._base && l._base !== "osm" && !l._gone) old.push(l); });
+    map.eachLayer((l) => { if (l._base && l._base !== "osm" && l._base !== "esri" && !l._gone) old.push(l); });   // imagery is the same day or night
     old.forEach((l) => pick(cfg).then((n) => {
       if (!alive()) return;
       n.addTo(map);
@@ -193,5 +252,12 @@ const Basemap = (() => {
     }));
   }
 
-  return { attach, retheme, _stepDown: stepDown };
+  /* Google's own JavaScript, for place search too: resolves to google.maps, or null without Google. */
+  async function google(cfg) {
+    if (!cfg?.google_key || googleDown) return null;
+    try { await loadGoogle(cfg.google_key); return googleDown ? null : window.google?.maps || null; } catch { return null; }
+  }
+  const usable = () => !googleDown;
+
+  return { attach, retheme, google, usable, _stepDown: stepDown };
 })();

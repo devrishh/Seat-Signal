@@ -755,7 +755,7 @@ def _metro_leg(ml: dict) -> dict:
                 stops=ml["stops"], depart=fmt(ml["depart"]), arrive=fmt(ml["arrive"]), minutes=round(ml["minutes"]),
                 crowd=ml["crowd"], level=lv, seat_chance=ml["seat"], per_train=ml["per_train"], full=ml["full"],
                 profile=ml["profile"], stop_names=ml["stop_names"], wait=round(ml["wait"]), every=ml["every"],
-                km=ml["km"], fare=None, time_source="timetable", shape=_metro_shape(ml), misplaced=[],
+                km=ml["km"], fare=None, time_source="timetable", shape=_metro_shape(ml), misplaced=[], late=ml.get("late"),
                 **({"walk_before": ml["walk_before"][0], "walk_before_m": ml["walk_before"][1], "walk_station": True}
                    if ml.get("walk_before") else {}))
 
@@ -829,8 +829,8 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None) -> list[
     out = []
 
     def metro_from(sa, sb, t0):
-        t = METRO.trip(sa["id"], sb["id"], t0 + STATION_IN, d)
-        return t
+        """Every sensible way between two stations: the quickest and its real alternatives."""
+        return METRO.trips(sa["id"], sb["id"], t0 + STATION_IN, d)
 
     # walk - metro - walk
     for sa, ka in near_a:
@@ -838,8 +838,7 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None) -> list[
             if sa["id"] == sb["id"]:
                 continue
             w0 = walk(ka)
-            t = metro_from(sa, sb, minute + w0)
-            if t:
+            for t in metro_from(sa, sb, minute + w0):
                 w1 = walk(kb) + STATION_OUT
                 out.append(_assemble(minute, d, [("metro", t)], (w0 + STATION_IN, int(round(ka * 1000, -1))),
                                      (w1, int(round(kb * 1000, -1)))))
@@ -862,35 +861,41 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None) -> list[
         for kind_b, sb, xb in ends:
             if sb["id"] == sa["id"] or (kind_a == "walk" and kind_b == "walk"):
                 continue
-            t = metro_from(sa, sb, t0)
-            if not t:
-                continue
-            if kind_b == "walk":
-                out.append(_assemble(minute, d, first + [("metro", t)], w0, (walk(xb) + STATION_OUT, int(round(xb * 1000, -1)))))
-            else:
-                bus = _bus_to(station_place(sb), b, t["arrive"] + STATION_OUT, d, eta)
-                if bus:
-                    out.append(_assemble(minute, d, first + [("metro", t), ("bus", bus)], w0, (bus["walk_end"], bus["walk_end_m"])))
+            for t in metro_from(sa, sb, t0)[:2]:          # with a bus on the end, the best two ways are plenty
+                if kind_b == "walk":
+                    out.append(_assemble(minute, d, first + [("metro", t)], w0, (walk(xb) + STATION_OUT, int(round(xb * 1000, -1)))))
+                else:
+                    bus = _bus_to(station_place(sb), b, t["arrive"] + STATION_OUT, d, eta)
+                    if bus:
+                        out.append(_assemble(minute, d, first + [("metro", t), ("bus", bus)], w0, (bus["walk_end"], bus["walk_end_m"])))
     # nothing reaches the far end: take the metro as far as it goes and say how far is left
     if not out and near_a and far_b:
         sa, ka = near_a[0]
         sb, kb = far_b[0]
-        t = metro_from(sa, sb, minute + walk(ka)) if sa["id"] != sb["id"] else None
+        t = (metro_from(sa, sb, minute + walk(ka)) or [None])[0] if sa["id"] != sb["id"] else None
         if t:
             o = _assemble(minute, d, [("metro", t)], (walk(ka) + STATION_IN, int(round(ka * 1000, -1))), (STATION_OUT, 0))
             o["end_gap_km"] = round(kb, 1)
             out.append(o)
-    # keep the quickest of each shape (same lines in the same order), and only those close to the best
+    # keep the quickest of each way (same lines, changing at the same stations), and those close to the best
+    lines_of = lambda o: tuple(l["route"]["number"] for l in o["legs"] if l["mode"] == "metro")
+    have = {lines_of(o) for o in out}
     best = {}
     for o in out:
-        sig = tuple(l["route"]["number"] for l in o["legs"])
+        ml = [l for l in o["legs"] if l["mode"] == "metro"]
+        sig = lines_of(o)
+        # a change just to ride one stop at either end, when the same way without that hop is on the list,
+        # isn't another way: it's the same way the long way round
+        if len(ml) > 1 and ((ml[0]["stops"] <= 1 and sig[1:] in have) or (ml[-1]["stops"] <= 1 and sig[:-1] in have)):
+            continue
+        # the same lines in the same order is one way, whichever station you walk to or change at
         if sig not in best or o["minutes"] < best[sig]["minutes"]:
             best[sig] = o
     ranked = sorted(best.values(), key=lambda o: o["minutes"])
     for o in ranked:                         # a leg we can't say how full it is: say so, don't call it calm
         if any(l["mode"] == "metro" and l.get("crowd") is None for l in o["legs"]):
             o["confidence"] = "low"
-    return [o for o in ranked if o["minutes"] <= ranked[0]["minutes"] + 20][:3] if ranked else []
+    return [o for o in ranked if o["minutes"] <= ranked[0]["minutes"] + 40][:5] if ranked else []
 
 
 @app.get("/api/plan")

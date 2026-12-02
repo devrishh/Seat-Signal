@@ -33,6 +33,8 @@ The map background needs an internet connection; everything else works offline. 
 2. **CARTO**'s light and dark maps when a CARTO key is set.
 3. **OpenStreetMap**'s own tiles otherwise.
 
+Every map has a **Map | Satellite** switch (Google's satellite view with its labels, or Esri World Imagery without Google). Place search in the From and To fields uses Google's place suggestions when the Google key works (the key needs the Places API (New)), and OpenStreetMap's (Photon) otherwise. On the trip planner's map you can tap any spot to start or end a trip there.
+
 If one refuses (bad key, billing off, quota used up), the map steps down to the next on its own.
 
 | Key | On your computer (one line, kept out of git) | When hosting |
@@ -128,5 +130,5 @@ index.py             entry point for Vercel
 
 - ONDC bus e-ticketing and DTC bus GPS, Delhi, October 2026: Transport Stack and IIIT Delhi.
 - Delhi bus GTFS static, feed version 32 (DTC and DIMTS), from Delhi Transport Stack.
-- Maps: [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), with Google Maps (Maps JavaScript API, through GoogleMutant, Beer-ware licence), or CARTO basemap tiles of © OpenStreetMap contributors, or OpenStreetMap tiles.
+- Maps: [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), with Google Maps (Maps JavaScript API, through GoogleMutant, Beer-ware licence), or CARTO basemap tiles of © OpenStreetMap contributors, or OpenStreetMap tiles; satellite imagery © Esri, Maxar, Earthstar Geographics.
 - Fonts: Hanken Grotesk and Archivo, SIL Open Font License.

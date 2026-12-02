@@ -197,8 +197,49 @@ class Metro:
         tph = max(e["trains"][h], e["trains"][(h + 1) % 24] if minute % 60 > 40 else 0)
         return 60.0 / tph / 2 if tph >= 1 else math.inf
 
-    def trip(self, o: int, t: int, minute: float, d: int) -> dict | None:
-        """Quickest metro trip between two stations leaving at `minute`, with waits from trains per hour."""
+    def late(self, line: str, a: int, b: int, minute: float) -> str | None:
+        """Is boarding this stretch at `minute` close to the last train? The timetable we have counts trains
+        per hour, not the last train's minute, so: "last" when it's the last hour trains run on this stretch
+        (and past its first half) or after 11 pm; "near" from 10:30 pm, or in the last hour's first half."""
+        e = self.edges[(line, a, b)]
+        m = minute % 1440
+        if m < 4 * 60:                              # after midnight: whatever runs is the very last
+            return "last"
+        h = int(m // 60)
+        last_hour = e["trains"][h] > 0 and e["trains"][(h + 1) % 24] == 0
+        if m >= 23 * 60 or (last_hour and m % 60 >= 30):
+            return "last"
+        if m >= 22 * 60 + 30 or last_hour:
+            return "near"
+        return None
+
+    def trips(self, o: int, t: int, minute: float, d: int, k: int = 4, slack: float = 45) -> list[dict]:
+        """The quickest trip and the real alternatives to it: other ways through the network (another
+        interchange, another line), each within `slack` minutes of the quickest. Found by asking again with
+        one change of the trips found so far ruled out, then with one of their lines ruled out."""
+        first = self.trip(o, t, minute, d)
+        if not first:
+            return []
+        sig = lambda r: tuple((l["line"], l["board_key"]) for l in r["legs"])
+        found, queue, tried = {sig(first): first}, [(first, frozenset(), frozenset())], set()
+        while queue and len(tried) < 40:
+            r, nb, nl = queue.pop(0)
+            options = [(nb | {(l["line"], l["ids"][0])}, nl) for l in r["legs"][1:]]          # not that change
+            options += [(nb, nl | {l["line"]}) for l in (r["legs"][1:-1] if len(r["legs"]) > 1 else r["legs"])]   # not that line
+            for b2, l2 in options:
+                if (b2, l2) in tried:
+                    continue
+                tried.add((b2, l2))
+                alt = self.trip(o, t, minute, d, no_board=b2, no_lines=l2)
+                if alt and alt["minutes"] <= first["minutes"] + slack:
+                    if sig(alt) not in found:
+                        found[sig(alt)] = alt
+                    queue.append((alt, b2, l2))
+        return sorted(found.values(), key=lambda r: (r["minutes"] + CHANGE_COST * r["changes"]))[:k]
+
+    def trip(self, o: int, t: int, minute: float, d: int, no_board=(), no_lines=()) -> dict | None:
+        """Quickest metro trip between two stations leaving at `minute`, with waits from trains per hour.
+        no_board: (line, station) pairs where you may not get on that line; no_lines: lines not to use."""
         if o == t or o not in self.stations or t not in self.stations:
             return None
         best: dict = {}
@@ -212,7 +253,7 @@ class Metro:
             if u == t:
                 break
             for v, l2, e in self.adj.get(u, ()):
-                if (v, l2) in best:
+                if (v, l2) in best or l2 in no_lines or (l2 != line and (l2, u) in no_board):
                     continue
                 if l2 == "WALK":                   # walk to a nearby station; you board there
                     if line is None:
@@ -268,7 +309,8 @@ class Metro:
                 km=round(sum(self.edges[(lg["line"], lg["stops"][k], lg["stops"][k + 1])]["km"] for k in range(len(lg["stops"]) - 1)), 1),
                 full=worst["full"] if worst else None,
                 profile=[(c or {}).get("index") for c in lg["crowd"]],
-                levels=[(c or {}).get("level") for c in lg["crowd"]]))
+                levels=[(c or {}).get("level") for c in lg["crowd"]],
+                late=self.late(lg["line"], lg["stops"][0], lg["stops"][1], lg["depart"])))
         if path and path[-1][0] == "WALK":       # never end on a walk between stations
             return None
         return dict(legs=out_legs, depart=minute, arrive=arrive, minutes=round(arrive - minute, 1),
