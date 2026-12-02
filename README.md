@@ -33,7 +33,7 @@ The map background needs an internet connection; everything else works offline. 
 2. **CARTO**'s light and dark maps when a CARTO key is set.
 3. **OpenStreetMap**'s own tiles otherwise.
 
-Every map has a **Map | Satellite** switch (Google's satellite view with its labels, or Esri World Imagery without Google). Place search in the From and To fields uses Google's place suggestions when the Google key works (the key needs the Places API (New)), and OpenStreetMap's (Photon) otherwise. On the trip planner's map you can tap any spot to start or end a trip there.
+Every map has a **Layers** button (Map or Satellite, and Live traffic on Google maps) (Google's satellite view with its labels, or Esri World Imagery without Google). Place search in the From and To fields uses Google's place suggestions when the Google key works (the key needs the Places API (New)), and OpenStreetMap's (Photon) otherwise. On the trip planner's map you can tap any spot to start or end a trip there.
 
 If one refuses (bad key, billing off, quota used up), the map steps down to the next on its own.
 
@@ -60,6 +60,8 @@ The repo runs on Vercel as it is: `index.py` points Vercel to the app, and `.ver
 - **Crowd right now.** The citywide crowding level, the busiest routes, the big routes with room, and the ones filling up fastest.
 - **Routes and stops.** Crowding through the day for every route and stop, and along each route on a map.
 - **How we know.** The checks behind the numbers, read live from the data.
+- **Choose on map.** The map button at the end of the From and To fields (or "Choose on map" in their suggestions) opens a full-page map. Move the map under the pin, or tap a spot, a stop or a station; the pin snaps to a stop or station right under it and otherwise reads the address. For the start, the pin is the vehicle you'll board in 3D.
+- **3D vehicles.** A green non-AC DTC bus, a red AC bus and a Delhi Metro car, modelled in code with three.js (`frontend/3d/src/vehicles.js`). Still pictures of them (`frontend/3d/*.webp`) are the Bus | Metro icons, two home tiles and the boarding pins on trip maps; the live model loads only with the full-page map.
 
 The app follows the current time in Delhi. Use the time button at the top to plan for another day or time.
 
@@ -119,6 +121,7 @@ The app's data is also available as JSON. Interactive docs are at `/docs` on a r
 backend/app.py       API and the website (FastAPI)
 backend/travel.py    ride times: stop-to-stop times from real bus trips, else distance and GPS speed
 frontend/            HTML, CSS and JavaScript, no build step
+frontend/3d/         the 3D bus and metro: src/vehicles.js (source), vehicles.js (bundle), *.webp (stills)
 data/                built data the app reads: crowding model, stop positions, speeds, fares, checks
 pipeline/            scripts that build data/ from the raw files
 work/                pipeline working files: GPS speeds per day, stop order
@@ -132,3 +135,5 @@ index.py             entry point for Vercel
 - Delhi bus GTFS static, feed version 32 (DTC and DIMTS), from Delhi Transport Stack.
 - Maps: [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), with Google Maps (Maps JavaScript API, through GoogleMutant, Beer-ware licence), or CARTO basemap tiles of © OpenStreetMap contributors, or OpenStreetMap tiles; satellite imagery © Esri, Maxar, Earthstar Geographics.
 - Fonts: Hanken Grotesk and Archivo, SIL Open Font License.
+- 3D vehicles: [three.js](https://threejs.org) (MIT, licence in `frontend/3d/THREE-LICENSE`). To rebuild after editing the source: `npm i three@0.170.0 esbuild` then `npx esbuild frontend/3d/src/vehicles.js --bundle --minify --format=iife --legal-comments=eof --outfile=frontend/3d/vehicles.js`. The stills are drawn from the same models with `Vehicles3D.snapshot(kind, width, height)`.
+- Map controls: liquid glass after [liquid-glass-react](https://github.com/rdev/liquid-glass-react) by Max Rovensky (MIT); its displacement map is bundled in `frontend/vendor/liquid-glass`.

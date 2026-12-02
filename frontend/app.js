@@ -75,7 +75,22 @@ const IC = {
   dot: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>`,
   swap: `<svg viewBox="0 0 24 24"><path d="M7 4v14m0 0l-3-3m3 3l3-3M17 20V6m0 0l-3 3m3-3l3 3"/></svg>`,
   back: `<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>`,
+  map: `<svg viewBox="0 0 24 24"><path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/></svg>`,
+  close: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
 };
+/* The bus and the metro in 3D: a green non-AC DTC bus, a red AC bus and a Delhi Metro car, modelled in code
+   (3d/src/vehicles.js, with three.js). Still pictures of them (3d/*.webp) are the icons and map pins; the live
+   model, which turns and lifts, loads only with the full-page map. */
+const VEH = { bus: "/3d/bus.webp", "bus-ac": "/3d/bus-ac.webp", metro: "/3d/metro.webp" };
+const veh = (k, cls = "") => `<img class="veh ${cls}" src="${VEH[k]}" alt="" decoding="async" draggable="false">`;
+let v3dLoad = null;
+const vehicles3D = () => (v3dLoad ||= new Promise((ok, no) => {
+  if (window.Vehicles3D) return ok(window.Vehicles3D);
+  const sc = document.createElement("script"); sc.src = "/3d/vehicles.js"; sc.async = true;
+  sc.onload = () => (window.Vehicles3D ? ok(window.Vehicles3D) : no(new Error("3D unavailable")));
+  sc.onerror = () => { v3dLoad = null; sc.remove(); no(new Error("3D didn't load")); };
+  document.head.appendChild(sc);
+}));
 const chev = `<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
 /* Some "route numbers" are service names (CENTRAL_SECRETARIAT_LINK_SERVICE_PM_SANGRAHALAYA).
    Show them as words on two short lines of the board; the full name is in the title and the row text. */
@@ -294,6 +309,7 @@ function autocomplete(input, onPick, { gps = false } = {}) {
   const close = () => { box.classList.remove("show"); input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
   const pick = async (s) => {
     close(); fieldEl.classList.remove("error");
+    if (s.kind === "map") { input.blur(); return openPicker(input.id.split("-")[0], input.dataset.od); }
     if (s.kind === "gps") {
       const before = input.value; input.value = "Finding you…"; delete input.dataset.key;
       try {
@@ -308,13 +324,14 @@ function autocomplete(input, onPick, { gps = false } = {}) {
     input.value = s.name; input.dataset.key = s.key; onPick?.(s);
   };
   const row = (s, i) => {
-    const icon = s.kind === "gps" ? IC.locate : s.kind === "place" ? IC.place : s.kind === "station" ? IC.metro : IC.pin;
+    const icon = s.kind === "gps" ? IC.locate : s.kind === "map" ? IC.map : s.kind === "place" ? IC.place : s.kind === "station" ? IC.metro : IC.pin;
     const sub = s.subHTML ?? esc(s.kind ? s.sub : `${plural(s.routes, "route")} · ${inr(s.volume)} trips in October`);
-    return `<button type="button" role="option" id="${box.id}-${i}" aria-selected="${i === hl}" tabindex="-1" class="row ${i === hl ? "hl" : ""}${s.kind === "gps" ? " gps" : ""}${s.kind === "station" ? " station" : ""}" data-i="${i}"><span class="pin">${icon}</span><span class="row-main"><b>${esc(s.name)}</b><small>${sub}</small></span></button>`;
+    return `<button type="button" role="option" id="${box.id}-${i}" aria-selected="${i === hl}" tabindex="-1" class="row ${i === hl ? "hl" : ""}${s.kind === "gps" || s.kind === "map" ? " gps" : ""}${s.kind === "station" ? " station" : ""}" data-i="${i}"><span class="pin">${icon}</span><span class="row-main"><b>${esc(s.name)}</b><small>${sub}</small></span></button>`;
   };
   const draw = () => {
     const q = input.value.trim();
     const top = gps ? [{ ...GPS, sub: metroField(input) ? "We'll find the stations near you" : GPS.sub }] : [];
+    if (input.dataset.od && !q) top.push({ kind: "map", name: "Choose on map", sub: "Move the map to the spot, or tap a stop" });
     items = [...top, ...stops, ...places];
     if (!items.length && !q) return close();
     hl = Math.max(0, Math.min(hl, items.length - 1));
@@ -382,7 +399,13 @@ function odForm({ prefix, from, to }) {
 }
 function wireOD(prefix, { from, to, modal = prefix !== "b" } = {}) {
   const fi = $(`#${prefix}-from`), ti = $(`#${prefix}-to`);
-  if (modal) { fi.dataset.od = "from"; ti.dataset.od = "to"; fi.placeholder = PH[planMode][0]; ti.placeholder = PH[planMode][1]; }   // Best time stays with buses
+  if (modal) {                                  // Best time stays with buses
+    fi.dataset.od = "from"; ti.dataset.od = "to"; fi.placeholder = PH[planMode][0]; ti.placeholder = PH[planMode][1];
+    [fi, ti].forEach((i) => {                     // a map button at the end of the field: the full-page map
+      i.closest(".input").insertAdjacentHTML("beforeend", `<button type="button" class="in-map" title="Choose on map" aria-label="Choose ${i === fi ? "where you start" : "where you go"} on the map">${IC.map}</button>`);
+      i.closest(".input").querySelector(".in-map").onclick = () => openPicker(prefix, i.dataset.od);
+    });
+  }
   autocomplete(fi, () => !ti.dataset.key && ti.focus(), { gps: true }); autocomplete(ti);
   setStop(fi, from); setStop(ti, to);
   $(`#${prefix}-swap`).onclick = () => {
@@ -480,7 +503,8 @@ function makeMap(el, { center = DELHI, zoom = 11 } = {}) {
   }
   if (!mapsReady() || !el) { if (el) el.innerHTML = `<div class="state"><b class="t-strong">Map unavailable</b><p>The map library didn't load.</p></div>`; return null; }
   const m = L.map(el, { center, zoom, zoomSnap: 0.5, scrollWheelZoom: false, attributionControl: true, zoomControl: false });
-  L.control.zoom({ position: "topright", zoomInTitle: "Zoom in", zoomOutTitle: "Zoom out" }).addTo(m);   // the zoom stack sits top right, as on Airbnb
+  const zc = L.control.zoom({ position: "topright", zoomInTitle: "Zoom in", zoomOutTitle: "Zoom out" }).addTo(m);   // top right; phones pinch instead
+  zc.getContainer().classList.add("glass"); zc.getContainer().insertAdjacentHTML("afterbegin", `<span class="glass-warp" aria-hidden="true"></span>`);
   m.on("popupopen", () => el.classList.add("pop-open")).on("popupclose", () => el.classList.remove("pop-open"));   // the card has the map to itself   // lines as SVG: only the lines catch taps, stops below stay tappable
   mapConfig().then((cfg) => alive(m) && Basemap.attach(m, cfg, () => alive(m)));
   m.attributionControl.setPrefix(false);
@@ -564,7 +588,7 @@ function stopPopup(s, { pick } = {}) {
    carries its second line as an outer ring). Tapping one opens the same card as a bus stop. */
 let stationsCache = null;
 const allStations = () => (stationsCache ||= api("/api/metro/stations?limit=1000").catch(() => []));
-async function stationsLayer(m, { pick } = {}) {
+async function stationsLayer(m, { pick, tap } = {}) {
   if (!m.getPane("stations")) { m.createPane("stations"); m.getPane("stations").style.zIndex = 595; }
   const list = await allStations();
   if (!alive(m) || !list.length) return;
@@ -575,7 +599,7 @@ async function stationsLayer(m, { pick } = {}) {
       icon: L.divIcon({ className: `mstn${c[1] ? " x" : ""}`, iconSize: null, html: `<span style="--lc:${c[0] || "var(--brand)"}${ring}">${IC.metro}</span>` }),
       pane: "stations", keyboard: false, riseOnHover: true, title: `${s.name} metro station` })
       .bindTooltip(esc(s.name), { direction: "auto", offset: [0, -12] });
-    cardOn(mk, () => stopPopup(s, { pick }));
+    tap ? mk.on("click", () => tap({ ...s, station: true })) : cardOn(mk, () => stopPopup(s, { pick }));
     group.addLayer(mk);
   });
   const sync = () => alive(m) && (m.getZoom() >= 12 ? m.addLayer(group) : m.removeLayer(group));
@@ -584,7 +608,7 @@ async function stationsLayer(m, { pick } = {}) {
 
 /* Every known stop, drawn only where you are looking (keeps thousands of stops fast).
    Big stops from zoom 13, all stops from zoom 15. */
-async function stopsLayer(m, { pick } = {}) {
+async function stopsLayer(m, { pick, tap } = {}) {
   if (!m.getPane("stops")) { m.createPane("stops"); m.getPane("stops").style.zIndex = 590; }
   const list = await allStops();
   if (!alive(m)) return list;                    // the page changed while the stops were loading
@@ -599,7 +623,7 @@ async function stopsLayer(m, { pick } = {}) {
       if (shown.has(s.key)) return;
       const mk = L.marker([s.lat, s.lon], { icon: dotIcon("bg"), pane: "stops", keyboard: false, riseOnHover: true })
         .bindTooltip(esc(s.name), { direction: "auto", offset: [0, -6] });
-      cardOn(mk, () => stopPopup(s, { pick }));
+      tap ? mk.on("click", () => tap(s)) : cardOn(mk, () => stopPopup(s, { pick }));
       group.addLayer(mk); shown.set(s.key, mk);
     });
   };
@@ -665,8 +689,8 @@ function fitTo(m, layer, pad = 28) {
 /* "Show whole route" / "Show whole trip": a round button above the zoom stack, its name in the tooltip. */
 function fitControl(m, label, fn) {
   const C = L.Control.extend({ onAdd() {
-    const b = L.DomUtil.create("button", "map-round"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
-    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/></svg>`;
+    const b = L.DomUtil.create("button", "map-round glass"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
+    b.innerHTML = `<span class="glass-warp" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/></svg>`;
     L.DomEvent.disableClickPropagation(b); b.onclick = fn; return b;
   } });
   const c = new C({ position: "topright" }); c.addTo(m);
@@ -712,9 +736,9 @@ async function pageHome() {
       ${tile("#/plan", IC.plan, "Plan a trip", "Bus and metro, with crowding")}
       ${tile("#/best", IC.clock, "Best time to travel", "When your trip is calmest")}
       ${tile("#/crowd", IC.pulse, "Crowd right now", "How busy Delhi's buses are")}
-      ${tile("#/routes", IC.bus, "Find a route", "Any bus number")}
+      ${tile("#/routes", veh("bus-ac"), "Find a route", "Any bus number")}
       ${tile("#/stops", IC.pin, "Stops and stations", "Every bus or train there")}
-      ${tile("#/routes?mode=metro", IC.metro, "Metro lines", "How full each line is now")}
+      ${tile("#/routes?mode=metro", veh("metro"), "Metro lines", "How full each line is now")}
       ${tile("#/plan", IC.history, "Recent trips", store.get("ss-recent", []).length ? "Trips you searched before" : "Your searches will appear here")}
       ${tile("#/about", IC.chart, "How we know", "The data behind every number")}
     </div>
@@ -745,7 +769,7 @@ async function pageHome() {
         <div class="card rows">${p.calmest.slice(0, 4).map((r) => routeRow(r)).join("")}</div></div>`;
   } catch (e) { $("#live-card").innerHTML = errorBox(e.message); }
 }
-const tile = (href, icon, title, sub) => `<a class="tile" href="${href}"><span class="tile-ic" data-ic="${Object.keys(IC).find((k) => IC[k] === icon) || ""}">${icon}</span><span><b>${title}</b><small>${sub}</small></span></a>`;
+const tile = (href, icon, title, sub) => `<a class="tile" href="${href}"><span class="tile-ic${icon.startsWith("<img") ? " tile-veh" : ""}" data-ic="${Object.keys(IC).find((k) => IC[k] === icon) || ""}">${icon}</span><span><b>${title}</b><small>${sub}</small></span></a>`;
 
 /* ---------- plan ---------- */
 /* Trips are by bus unless you switch to the metro: the bus list is what Seat Signal is for,
@@ -757,7 +781,7 @@ let planMode = "bus";
 const GO_LABEL = { bus: "Show buses", metro: "Show metro" };
 const PH = { bus: ["Bus stop, place or your location", "Bus stop or place"], metro: ["Metro station, place or your location", "Metro station or place"] };
 const modeSlide = () => `<div class="plan-switch mode-slide" role="radiogroup" aria-label="Travelling by" data-on="${planMode}"><span class="ps-thumb" aria-hidden="true"></span>${["bus", "metro"].map((m) =>
-  `<button type="button" role="radio" class="${planMode === m ? "on" : ""}" aria-checked="${planMode === m}" data-tmode="${m}"><span class="ps-top">${IC[m]}<b>${m === "bus" ? "Bus" : "Metro"}</b></span></button>`).join("")}</div>`;
+  `<button type="button" role="radio" class="${planMode === m ? "on" : ""}" aria-checked="${planMode === m}" data-tmode="${m}"><span class="ps-top">${veh(m, "ps-veh")}<b>${m === "bus" ? "Bus" : "Metro"}</b></span></button>`).join("")}</div>`;
 const goBtn = () => `<button class="btn primary go-one" type="submit" data-go>${IC[planMode]}<span>${GO_LABEL[planMode]}</span></button>`;
 function showMode(m) {                         // the choice, shown everywhere on the page at once
   $$(".suggest.show").forEach((b) => b.classList.remove("show"));
@@ -945,6 +969,186 @@ function undoPick(before) {
   [["#p-from", before.f], ["#p-to", before.t]].forEach(([sel, x]) => { const el = $(sel); if (!el) return; el.value = x.v || ""; x.k ? (el.dataset.key = x.k) : delete el.dataset.key; });
 }
 
+/* ---------- Choose on map: a full-page map for where you start and where you go ----------
+   Move the map under the pin, or tap a spot, a stop or a station. The pin snaps to a bus stop or
+   metro station when one is close; otherwise it reads the address there. For the start, the pin is
+   the vehicle you'll board, in 3D: it lifts while the map moves and settles when it stops. */
+let picker = null;
+async function pointOf(key) {                     // where a field's stop, station or place is
+  if (!key) return null;
+  if (isPlace(key)) { const [la, lo] = key.slice(1).split("~")[0].split(",").map(Number); return Number.isFinite(la) ? [la, lo] : null; }
+  const s = (await allStops().catch(() => [])).find((x) => x.key === key);
+  return s ? [s.lat, s.lon] : null;
+}
+function openPicker(prefix, which = "from") {
+  if (picker || !mapsReady()) return;
+  const fi = $(`#${prefix}-from`), ti = $(`#${prefix}-to`);
+  if (!fi || !ti) return;
+  const opener = document.activeElement, field = { from: fi, to: ti };
+  const sel = { from: fi.dataset.key ? { key: fi.dataset.key, name: fi.value } : null, to: ti.dataset.key ? { key: ti.dataset.key, name: ti.value } : null };
+  let step = which === "to" ? "to" : "from", here = null, snapping = false, live = null, look = 0;
+  const kind = () => (planMode === "metro" ? "metro" : "bus");
+  const root = document.createElement("div");
+  root.className = "mp"; root.setAttribute("role", "dialog"); root.setAttribute("aria-modal", "true"); root.setAttribute("aria-label", "Choose on the map");
+  root.innerHTML = `<div class="mp-map"></div>
+    <div class="mp-top">
+      <button type="button" class="map-round glass mp-x" aria-label="Close the map"><span class="glass-warp" aria-hidden="true"></span>${IC.close}</button>
+      <div class="mp-chips glass"><span class="glass-warp" aria-hidden="true"></span>
+        <button type="button" data-step="from"><i class="mp-dot from"></i><span><small>From</small><b></b></span></button>
+        <button type="button" data-step="to"><i class="mp-dot to"></i><span><small>To</small><b></b></span></button>
+      </div>
+    </div>
+    <div class="mp-aim" aria-hidden="true"><div class="mp-veh">${veh(kind(), "mp-still")}</div><span class="mp-flag">${IC.place}</span><i class="mp-foot"></i></div>
+    <div class="mp-sheet">
+      <div class="mp-head"><span class="t-small-strong mp-step"></span>
+        <div class="mp-mode" role="radiogroup" aria-label="Travelling by">${["bus", "metro"].map((m) => `<button type="button" role="radio" data-mpm="${m}">${veh(m)}<span>${m === "bus" ? "Bus" : "Metro"}</span></button>`).join("")}</div></div>
+      <b class="mp-name"></b><small class="mp-sub t-small muted"></small>
+      <button type="button" class="btn primary mp-set"></button>
+    </div>`;
+  document.body.appendChild(root);
+  document.documentElement.classList.add("mp-open");
+  new ResizeObserver(([e]) => root.style.setProperty("--sheet", `${Math.round(e.target.offsetHeight)}px`)).observe($(".mp-sheet", root));
+  const aim = $(".mp-aim", root), nameEl = $(".mp-name", root), subEl = $(".mp-sub", root), setBtn = $(".mp-set", root);
+  const m = makeMap($(".mp-map", root), { center: DELHI, zoom: 13 });
+  if (!m) { root.remove(); document.documentElement.classList.remove("mp-open"); return; }
+  m.scrollWheelZoom.enable();
+  L.Control.extend && new (L.Control.extend({ onAdd() {            // where am I
+    const b = L.DomUtil.create("button", "map-round glass"); b.type = "button"; b.title = "Show where I am"; b.setAttribute("aria-label", "Show where I am");
+    b.innerHTML = `<span class="glass-warp" aria-hidden="true"></span>${IC.locate}`;
+    L.DomEvent.disableClickPropagation(b);
+    b.onclick = async () => { try { const c = await myLocation(); meMarker(m, c.latitude, c.longitude); m.setView([c.latitude, c.longitude], 17); } catch (e) { subEl.textContent = e.message; } };
+    return b;
+  } }))({ position: "topright" }).addTo(m);
+  const marks = {};
+  const markIcon = (w) => L.divIcon({ className: `map-pin mp-mark ${w === "from" ? "pin-board" : "pin-end"}`, iconSize: null, html: `<span class="pin-pill">${w === "from" ? veh(kind(), "pin-veh") : ""}<b></b></span><i class="pin-dot"></i>` });
+  async function drawMark(w) {
+    marks[w]?.remove(); marks[w] = null;
+    const v = sel[w], at = v && (v.at || (await pointOf(v.key)));
+    if (!at || !picker || step === w) return;
+    v.at = at;
+    marks[w] = L.marker(at, { icon: markIcon(w), interactive: false, keyboard: false, zIndexOffset: w === "from" ? 1000 : 900 }).addTo(m);
+    marks[w].getElement()?.querySelector("b")?.replaceChildren(document.createTextNode(v.name));
+  }
+  function paint() {
+    root.dataset.step = step;
+    $$("[data-step]", root).forEach((b) => {
+      const w = b.dataset.step; b.classList.toggle("on", w === step); b.setAttribute("aria-pressed", w === step);
+      b.querySelector("b").textContent = sel[w]?.name || (w === "from" ? "Choose start" : "Choose destination");
+    });
+    $$("[data-mpm]", root).forEach((b) => { const on = b.dataset.mpm === planMode; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+    $(".mp-step", root).textContent = step === "from" ? "Where you start" : "Where you're going";
+    aim.classList.toggle("to", step === "to");
+    const last = step === "to" ? !!sel.from : !!sel.to;
+    setBtn.textContent = last ? (planMode === "metro" ? "Show metro" : "Show buses") : step === "from" ? "Start here" : "Go here";
+    setBtn.disabled = !here;
+    drawMark("from"); drawMark("to");
+  }
+  // what's under the pin: a stop or station close by, or the address there
+  const near = (list, z, px = 24) => {
+    const c = m.latLngToContainerPoint(m.getCenter()); let best = null, bd = px;
+    for (const s of list) { const d = m.latLngToContainerPoint([s.lat, s.lon]).distanceTo(c); if (d < bd) { bd = d; best = s; } }
+    return best;
+  };
+  async function read() {
+    const mine = ++look, c = m.getCenter(), z = m.getZoom();
+    const [stops, stations] = await Promise.all([allStops().catch(() => []), allStations()]);
+    if (mine !== look || !picker) return;
+    // snap only when a stop or station is right under the pin; zoomed out, only when very close
+    const s = (z >= 12 && near(stations, z, z >= 15 ? 26 : 12)) || (z >= 15 && near(stops, z)) || (z >= 14 && near(stops.slice(0, 400), z, 12));
+    if (s) return snapTo(s, true);
+    here = { kind: "point", lat: c.lat, lon: c.lng, name: "Point on the map" };
+    nameEl.textContent = "Finding the address…"; subEl.textContent = "Point on the map"; paint();
+    const n = await whereIs(c.lat, c.lng);
+    if (mine !== look || !picker) return;
+    here.name = n || "Point on the map";
+    nameEl.textContent = here.name; subEl.textContent = n ? "Point on the map" : "No address found here";
+  }
+  function snapTo(s, pan) {
+    const station = s.station || /^m\d+$/.test(s.key || "");
+    here = { kind: station ? "station" : "stop", ...s };
+    nameEl.textContent = s.name;
+    subEl.innerHTML = station ? (s.line_names || []).map((n, i) => lineChip({ name: n, color: s.line_colors?.[i] })).join("") || "Metro station"
+      : `Bus stop${s.routes ? ` · ${plural(s.routes, "route")}` : ""}`;
+    paint();
+    if (pan && m.getCenter().distanceTo([s.lat, s.lon]) > 1) { snapping = true; m.panTo([s.lat, s.lon], { duration: 0.25 }); }
+  }
+  const valueOf = (h) => h.kind === "stop" ? { key: h.key, name: h.name, at: [h.lat, h.lon] }
+    : { key: placeKey(h.lat, h.lon, h.name), name: h.name, at: [h.lat, h.lon] };
+  let carTimer;
+  m.on("movestart", () => { look++; clearTimeout(carTimer); if (!snapping) { aim.classList.add("up"); live?.lift(true); setBtn.disabled = true; } });
+  m.on("moveend", () => {
+    carTimer = setTimeout(() => { aim.classList.remove("up"); live?.lift(false); }, 60);
+    if (snapping) { snapping = false; setBtn.disabled = !here; return; }
+    read();
+  });
+  m.on("click", (e) => m.panTo(e.latlng));
+  const tap = (s) => { look++; snapTo(s, true); };
+  stopsLayer(m, { tap }).catch(() => {});
+  stationsLayer(m, { tap }).catch(() => {});
+  function go(w) {
+    step = w; here = null;
+    const at = sel[w]?.at, other = sel[w === "from" ? "to" : "from"]?.at;
+    paint();
+    if (at) m.setView(at, Math.max(m.getZoom(), 16)); else if (other && w === "to") m.setView(other, Math.min(m.getZoom(), 14));
+    read();
+  }
+  setBtn.onclick = () => {
+    if (!here) return;
+    sel[step] = valueOf(here);
+    const other = step === "from" ? "to" : "from";
+    if (sel[other] && sel[other].key !== sel[step].key) return finish();
+    go(other);
+  };
+  function finish() {
+    setStop(fi, sel.from); setStop(ti, sel.to);
+    [fi, ti].forEach((i) => i.closest(".field").classList.remove("error"));
+    const form = fi.closest("form") || $("#plan-form");
+    close().then(() => form?.isConnected && form.requestSubmit());   // after the history step back, or it would undo the search
+  }
+  $$("[data-step]", root).forEach((b) => (b.onclick = () => go(b.dataset.step)));
+  $$("[data-mpm]", root).forEach((b) => (b.onclick = () => {
+    chooseMode(b.dataset.mpm);
+    live?.setKind(kind()); $(".mp-still", root).src = VEH[kind()];
+    paint();
+  }));
+  $(".mp-x", root).onclick = () => close();
+  const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } };
+  const onPop = () => close(true);
+  document.addEventListener("keydown", onKey);
+  history.pushState({ mp: 1 }, "", location.href); addEventListener("popstate", onPop);
+  function close(fromHistory) {
+    if (!picker) return Promise.resolve();
+    picker = null; look++;
+    document.removeEventListener("keydown", onKey); removeEventListener("popstate", onPop);
+    const back = !fromHistory && history.state?.mp;
+    const done = back ? new Promise((ok) => { addEventListener("popstate", ok, { once: true }); setTimeout(ok, 500); }) : Promise.resolve();
+    if (back) history.back();
+    live?.destroy(); live = null;
+    const i = liveMaps.indexOf(m); if (i >= 0) liveMaps.splice(i, 1);
+    try { m.remove(); } catch {}
+    root.remove(); document.documentElement.classList.remove("mp-open");
+    opener?.focus?.({ preventScroll: true });
+    return done;
+  }
+  picker = { close };
+  // the live 3D vehicle replaces its still picture once three.js has loaded (and only if WebGL works)
+  vehicles3D().then((V) => {
+    if (!picker) return;
+    const cv = document.createElement("canvas"); cv.className = "mp-3d";
+    $(".mp-veh", root).appendChild(cv);
+    try { live = V.mount(cv, { kind: kind(), pad: 0.02, zoom: 1 }); root.classList.add("has-3d"); } catch { cv.remove(); }
+  }).catch(() => {});
+  // start where that field already points, or near the other end of the trip
+  (async () => {
+    const [a, b] = [await pointOf(sel[step]?.key), await pointOf(sel[step === "from" ? "to" : "from"]?.key)];
+    if (!picker) return;
+    if (a) m.setView(a, 16); else if (b) m.setView(b, 14);
+    paint(); read();
+  })();
+  paint();
+  setTimeout(() => $(".mp-x", root).focus({ preventScroll: true }), 50);
+}
+
 /* A sticky side column taller than the window would hide its bottom. Stick it by its bottom instead,
    so scrolling the page reveals all of it and it then stays in view. */
 function stickSide(side) {
@@ -1003,7 +1207,7 @@ function showTripOnMap(o, i) {
     // Airbnb-style pins: a name pill over a dot in the line's colour; tap for a card with "Take me to the stop"
     const metro = l.mode === "metro", what = metro ? lineFull({ name: l.line_name }) : l.route.number;
     const pin = (p, kind, key, name, note, v) => p && L.marker(p, {
-        icon: L.divIcon({ className: `map-pin pin-${kind}`, iconSize: null, html: `<span class="pin-pill">${kind === "board" ? (metro ? IC.metro : IC.bus) : ""}${esc(name)}</span><i class="pin-dot"></i>` }),
+        icon: L.divIcon({ className: `map-pin pin-${kind}`, iconSize: null, html: `<span class="pin-pill">${kind === "board" ? veh(metro ? "metro" : l.route?.ac ? "bus-ac" : "bus", "pin-veh") : ""}${esc(name)}</span><i class="pin-dot"></i>` }),
         keyboard: true, title: note, zIndexOffset: kind === "board" ? 1000 : 900, riseOnHover: true })
       .on("click", (e) => openCard(planMap, stopPopup({ key, name, note, lat: p[0], lon: p[1], from: kind === "board" && n === 0 ? lastPlan?.origin_point : null }), e.target))
       .on("add", (e) => { const c = metro ? l.color : v != null ? fillOf(v) : null; if (c) e.target.getElement()?.style.setProperty("--dc", c); }).addTo(tripLayer);
@@ -1142,7 +1346,7 @@ function planSwitch(p) {
       <span class="ps-top">${icon}<b>${label}</b></span>
       <span class="ps-sub">${x ? `<span class="tnum">${x.ride ?? x.minutes} min</span>${x.fare != null ? `<span class="tnum">${rupees(x.fare)}</span>` : ""}` : `<span>No trip</span>`}</span></button>`;
   };
-  return `<div class="plan-switch" role="tablist" aria-label="Compare bus and metro" data-on="${planMode}"><span class="ps-thumb" aria-hidden="true"></span>${seg("bus", "Bus", IC.bus)}${seg("metro", "Metro", IC.metro)}</div>${compareLine(c)}`;
+  return `<div class="plan-switch" role="tablist" aria-label="Compare bus and metro" data-on="${planMode}"><span class="ps-thumb" aria-hidden="true"></span>${seg("bus", "Bus", veh("bus", "ps-veh"))}${seg("metro", "Metro", veh("metro", "ps-veh"))}</div>${compareLine(c)}`;
 }
 function setPlanMode(m) {
   planMode = m;
@@ -1811,6 +2015,7 @@ function render({ quiet = false } = {}) {
   if (quiet && path === "/plan" && params.get("from") && params.get("to") && $("#results")) return runPlan(params.get("from"), params.get("to"));
   if (quiet && !params.get("from") && ((path === "/plan" && $("#plan-form")) || (path === "/best" && $("#best-form")))) return;
   const y = window.scrollY;
+  picker?.close(true);
   dropMaps();
   hit[2](m, params);
   if (!quiet && lastPath !== raw) { window.scrollTo(0, 0); view.focus({ preventScroll: true }); } else window.scrollTo(0, y);

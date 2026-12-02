@@ -138,37 +138,6 @@ const Basemap = (() => {
     return kind() === "sat" ? satelliteLayer() : fallbackLayer(cfg);
   }
 
-  /* Map | Satellite: a small switch, top left. The choice is remembered and applies to every map. */
-  const Kinds = {
-    add(map, cfg) {
-      if (map._kindBtn) return;
-      const Btn = L.Control.extend({
-        options: { position: "topleft" },
-        onAdd() {
-          const d = L.DomUtil.create("div", "map-ctl map-kinds");
-          d.innerHTML = `<div class="map-seg" role="radiogroup" aria-label="Map style">
-            <button type="button" role="radio" data-kind="map">Map</button><button type="button" role="radio" data-kind="sat">Satellite</button></div>`;
-          L.DomEvent.disableClickPropagation(d);
-          d.querySelectorAll("[data-kind]").forEach((b) => (b.onclick = () => {
-            if (kind() === b.dataset.kind) return;
-            try { localStorage.setItem(KIND_KEY, b.dataset.kind); } catch {}
-            Kinds.mark(map);
-            swapBase(map, cfg);
-          }));
-          return d;
-        },
-      });
-      map._kindBtn = new Btn().addTo(map);
-      // above the Traffic pill
-      const el = map._kindBtn.getContainer(); el.parentNode.prepend(el);
-      Kinds.mark(map);
-    },
-    mark(map) {
-      map._kindBtn?.getContainer()?.querySelectorAll("[data-kind]").forEach((b) => {
-        const on = b.dataset.kind === kind(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
-      });
-    },
-  };
   function swapBase(map, cfg) {
     const old = [];
     map.eachLayer((l) => { if (l._base && !l._gone) old.push(l); });
@@ -177,8 +146,8 @@ const Basemap = (() => {
       n.addTo(map);
       const traffic = old.some((l) => l._traffic);
       old.forEach((l) => { l._gone = true; setTimeout(() => map.hasLayer(l) && map.removeLayer(l), 300); });
-      if (n._base === "google") { Traffic.add(map); if (traffic || Traffic.on()) Traffic.show(map); }
-      else Traffic.remove(map);
+      if (n._base === "google" && (traffic || Traffic.on())) Traffic.show(map);
+      Layers.refresh(map);
     });
   }
 
@@ -190,31 +159,59 @@ const Basemap = (() => {
     base: (map) => { let g = null; map.eachLayer((l) => { if (l._base === "google" && !l._gone) g = l; }); return g; },
     show(map) { const g = Traffic.base(map); if (g && !g._traffic) { g.addGoogleLayer("TrafficLayer"); g._traffic = true; } },
     hide(map) { const g = Traffic.base(map); if (g?._traffic) { g.removeGoogleLayer("TrafficLayer"); g._traffic = false; } },
-    remove(map) { map._trafficBtn?.remove(); map._trafficBtn = null; },
-    button(map, on) {
-      const b = map._trafficBtn?.getContainer()?.querySelector("button");
-      if (b) { b.setAttribute("aria-pressed", on); b.classList.toggle("on", on); }
-    },
-    add(map) {
-      if (map._trafficBtn) return;
-      const Btn = L.Control.extend({
-        options: { position: "topleft" },
+    remove(map) { Layers.refresh(map); },
+  };
+
+  /* One glass "Layers" button, top right under "show the whole route": it opens a small glass menu with
+     Map | Satellite and, on Google maps, Live traffic. One button instead of two pills keeps the map clear. */
+  const LAYERS_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>`;
+  const Layers = {
+    add(map, cfg) {
+      if (map._layersCtl) return;
+      const Ctl = L.Control.extend({
+        options: { position: "topright" },
         onAdd() {
-          const d = L.DomUtil.create("div", "map-ctl");   // a pill, top left
-          d.innerHTML = `<button type="button" class="map-btn map-chip" aria-pressed="false" title="Show live traffic from Google">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2.5" width="8" height="19" rx="4"/><circle cx="12" cy="7.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="16.5" r="1.4"/></svg><span>Traffic</span></button>`;
-          L.DomEvent.disableClickPropagation(d);
-          d.firstElementChild.onclick = () => {
+          const d = L.DomUtil.create("div", "map-layers");
+          d.innerHTML = `<button type="button" class="map-round glass" aria-expanded="false" aria-haspopup="true" title="Map layers" aria-label="Map layers"><span class="glass-warp" aria-hidden="true"></span>${LAYERS_ICON}</button>
+            <div class="lyr-pop glass" role="dialog" aria-label="Map layers" hidden><span class="glass-warp" aria-hidden="true"></span>
+              <div class="lyr-kinds" role="radiogroup" aria-label="Map style">
+                <button type="button" role="radio" data-kind="map"><i class="lyr-thumb road"></i><span>Map</span></button>
+                <button type="button" role="radio" data-kind="sat"><i class="lyr-thumb sat"></i><span>Satellite</span></button>
+              </div>
+              <button type="button" class="lyr-row" role="switch" aria-checked="false" data-traffic hidden><span>Live traffic</span><i class="lyr-switch"></i></button>
+            </div>`;
+          L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
+          const btn = d.querySelector(".map-round"), pop = d.querySelector(".lyr-pop");
+          const open = (v) => { pop.hidden = !v; btn.setAttribute("aria-expanded", v); btn.classList.toggle("on", v); };
+          btn.onclick = () => open(pop.hidden);
+          map.on("click movestart", () => open(false));
+          d.addEventListener("keydown", (e) => { if (e.key === "Escape") { open(false); btn.focus(); } });
+          d.querySelectorAll("[data-kind]").forEach((b) => (b.onclick = () => {
+            if (kind() === b.dataset.kind) return;
+            try { localStorage.setItem(KIND_KEY, b.dataset.kind); } catch {}
+            Layers.refresh(map); swapBase(map, cfg);
+          }));
+          d.querySelector("[data-traffic]").onclick = () => {
             const on = !Traffic.base(map)?._traffic;
             try { localStorage.setItem(TRAFFIC_KEY, on ? "1" : "0"); } catch {}
-            Traffic.button(map, on);
             on ? Traffic.show(map) : Traffic.hide(map);
+            Layers.refresh(map);
           };
           return d;
         },
       });
-      map._trafficBtn = new Btn().addTo(map);
-      if (Traffic.on()) { Traffic.button(map, true); Traffic.show(map); }
+      map._layersCtl = new Ctl().addTo(map);
+      // order down the right edge: show-the-whole-route, layers, then zoom (desktop only)
+      const el = map._layersCtl.getContainer(), zoom = el.parentNode.querySelector(".leaflet-control-zoom");
+      if (zoom) el.parentNode.insertBefore(el, zoom);
+      Layers.refresh(map);
+    },
+    refresh(map) {
+      const d = map._layersCtl?.getContainer(); if (!d) return;
+      d.querySelectorAll("[data-kind]").forEach((b) => { const on = b.dataset.kind === kind(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+      const t = d.querySelector("[data-traffic]"), g = Traffic.base(map);
+      t.hidden = !g;                                   // live traffic comes from Google only
+      t.setAttribute("aria-checked", !!g?._traffic); t.classList.toggle("on", !!g?._traffic);
     },
   };
 
@@ -229,12 +226,28 @@ const Basemap = (() => {
     });
   }
 
+  /* Liquid glass (after liquid-glass-react, MIT, vendor/liquid-glass): the map behind each control is blurred,
+     brightened and bent at the edges by an SVG displacement filter. The bending works in Chromium browsers;
+     elsewhere the glass is frosted without it. */
+  function glassFilter() {
+    if (document.getElementById("ss-glass")) return;
+    const ua = navigator.userAgent;
+    if (/firefox/i.test(ua) || (/safari/i.test(ua) && !/chrome|chromium|crios|edg/i.test(ua))) return;
+    document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+      <filter id="ss-glass" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+        <feImage href="/vendor/liquid-glass/displacement.jpg" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="MAP"/>
+        <feDisplacementMap in="SourceGraphic" in2="MAP" scale="-22" xChannelSelector="R" yChannelSelector="B"/>
+      </filter></defs></svg>`);
+    document.documentElement.classList.add("glass-bend");
+  }
+
   async function attach(map, cfg, alive = () => true) {
+    glassFilter();
     const tl = await pick(cfg);
     if (!alive()) return;
     tl.addTo(map); maps.add(map);
-    if (tl._base === "google") Traffic.add(map);
-    Kinds.add(map, cfg);
+    if (tl._base === "google" && Traffic.on()) Traffic.show(map);
+    Layers.add(map, cfg);
   }
 
   /* Day/night: Google's and CARTO's night looks are their own tiles, so the base layer is replaced (not
@@ -248,6 +261,7 @@ const Basemap = (() => {
       n.addTo(map);
       l._gone = true;
       if (l._traffic && n._base === "google") Traffic.show(map);      // traffic stays on through day and night
+      Layers.refresh(map);
       setTimeout(() => alive() && map.removeLayer(l), 400);
     }));
   }
