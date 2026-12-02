@@ -28,6 +28,7 @@ from .eta import EtaCalc
 from .metro import Metro
 from .live import Live
 from .travel import Travel
+from .traffic import Traffic
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH = ROOT / "data" / "model.pkl.gz"
@@ -56,6 +57,7 @@ _lp = ROOT / "data" / "live_routes.json"
 LIVE = Live(ROOT, json.loads(_lp.read_text()) if _lp.exists() else {})
 METRO = Metro(ROOT)        # Delhi Metro: network, quickest trips, crowding by stretch and hour
 ETA = EtaCalc(ROOT)         # Transport Stack ETA Calculator: a second opinion on ride times
+TRAFFIC = Traffic(ROOT)     # Google live traffic: today's roads against the usual for this hour
 WALK_MIN = 3              # walking between buses at a change
 DEFAULT_WAIT = 8          # routes with no timetable: a typical wait
 
@@ -461,8 +463,9 @@ def place_name(x) -> str:
     return (x[3] or "Your location") if is_place(x) else STOPS[x]["name"]
 
 
-def find_place(key: str):
-    """A stop key, or "@lat,lon[~label]" for a place."""
+def find_place(key: str, need_stops: bool = True):
+    """A stop key, or "@lat,lon[~label]" for a place. need_stops=False lets a place with no bus stop
+    nearby through (a metro station on the edge of the city): the trip planner can still use the metro."""
     if key.startswith("@"):
         body, _, label = key[1:].partition("~")
         try:
@@ -472,7 +475,7 @@ def find_place(key: str):
         if not (DELHI_BOX[0] <= la <= DELHI_BOX[1] and DELHI_BOX[2] <= lo <= DELHI_BOX[3]):
             raise HTTPException(400, "That place is outside Delhi's bus network")
         place = ("@", round(la, 5), round(lo, 5), label.strip()[:80] or None)
-        if not stops_near(place):
+        if need_stops and not stops_near(place):
             raise HTTPException(404, "No bus stop within 2.5 km of that place")
         return place
     return find_stop(key)
@@ -567,7 +570,18 @@ def chrome_devtools_probe():
 def config():
     """Settings the browser needs. Basemap keys travel in tile URLs, so they are public by design;
     restrict them to your site's address (CARTO dashboard, Google Cloud console)."""
-    return dict(google_key=_google_key(), carto_key=_carto_key(), live=LIVE.on, eta=ETA.on)
+    return dict(google_key=_google_key(), carto_key=_carto_key(), live=LIVE.on, eta=ETA.on, traffic=TRAFFIC.on)
+
+
+@app.get("/api/traffic_check")
+def traffic_check():
+    """Is live traffic working? Asks Google about one well-known stretch (ITO to AIIMS) and says what
+    happened. Never shows the key."""
+    if not TRAFFIC.key:
+        return dict(on=False, why="No Google server key: set GOOGLE_ROUTES_KEY (or google_routes_key.txt).")
+    f = TRAFFIC.factor([(28.6280, 77.2410), (28.6006, 77.2269), (28.5672, 77.2100)])
+    return dict(on=TRAFFIC.on, factor=f, error=TRAFFIC.last_error,
+                meaning=None if f is None else f"Traffic now is {abs(round((f - 1) * 100))}% {'slower' if f >= 1 else 'faster'} than usual for this hour.")
 
 
 @app.get("/api/meta")
@@ -639,6 +653,46 @@ def eta_ratios(jobs: dict, d: int) -> dict:
             if ours > 0.5:
                 out[key] = min(3.0, max(0.33, float(r["minutes"]) / ours))
     return out
+
+
+TRAFFIC_BUDGET_S = 3.0
+
+
+def traffic_start(jobs: dict) -> dict:
+    """Ask Google about every bus leg at once (in the background, alongside the ETA Calculator).
+    Returns {future: key}; the drive follows the bus: board stop, three stops on the way, alight stop."""
+    if not TRAFFIC.on:
+        return {}
+    futs = {}
+    for key, (rid, i, j, _m) in jobs.items():
+        idx = sorted({i, i + (j - i) // 4, i + (j - i) // 2, i + 3 * (j - i) // 4, j})
+        pts = [p for p in (TRAVEL.point(rid, x) for x in idx) if p]
+        if len(pts) >= 2:
+            futs[ETA_POOL.submit(TRAFFIC.factor, pts)] = key
+    return futs
+
+
+def traffic_collect(futs: dict) -> dict:
+    """{key: live over usual} for the legs Google answered in time."""
+    if not futs:
+        return {}
+    done, _ = _wait(futs, timeout=TRAFFIC_BUDGET_S)
+    return {futs[f]: f.result() for f in done if f.result()}
+
+
+def mark_traffic(o: dict, traffic: dict) -> None:
+    """Note on each bus leg (and the trip) how live traffic changed its time."""
+    keys = o.get("_bus_keys") if o.get("_metro") else o.get("_key")
+    legs = [l for l in o["legs"] if l.get("mode", "bus") == "bus"]
+    usual = now = 0.0
+    for leg, k in zip(legs, keys or []):
+        f = traffic.get(tuple(k))
+        if f:
+            leg["traffic"] = round(f, 2)
+            now += leg["minutes"]; usual += leg["minutes"] / f
+    if usual:
+        o["traffic_pct"] = round((now / usual - 1) * 100)
+        o["traffic_min"] = round(now - usual)
 
 
 def leg_jobs(opts: list[dict]) -> dict:
@@ -847,7 +901,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     mode: "bus" (buses only, the default) or "metro" (trips that use the metro, with buses to and from it).
     counts says how many trips each mode has, for the switch."""
     mode = "metro" if mode == "metro" else "bus"
-    a, b = find_place(origin), find_place(dest)
+    a, b = find_place(origin, need_stops=False), find_place(dest, need_stops=False)
     place_a = a
     if is_place(a) and start:
         k = find_stop(start)
@@ -902,12 +956,20 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
                     mode=mode, counts=dict(bus=0, metro=0), by_mode=dict(bus=[], metro=[]),
                     message="No bus or metro trip found between these places.")
     # both lists are timed and returned together, so the app can slide between bus and metro without asking again
-    ratios = eta_ratios(leg_jobs(opts + mixed), d)
-    if ratios and mixed:                  # bus legs to and from the metro too
-        mixed = metro_options(a, b, minute, d, eta=ratios)
-    if ratios:                            # the trips shown, timed with the ETA Calculator's ride times
-        opts = [evaluate(o["_key"], minute, d, a, b, live_eta=(lives[o["_key"]] or {}).get("eta"), eta=ratios)
+    jobs = leg_jobs(opts + mixed)
+    tfuts = traffic_start(jobs) if is_now(minute, d) else {}     # live traffic: only for trips leaving now
+    ratios = eta_ratios(jobs, d)
+    # Leaving now: the ETA Calculator's ride time, scaled by how much slower or faster Google says the road
+    # is than usual for this hour. (Legs the ETA Calculator didn't answer keep their GPS time as it is.)
+    traffic = {k: f for k, f in traffic_collect(tfuts).items() if k in ratios}
+    ratios_now = {k: v * traffic.get(k, 1.0) for k, v in ratios.items()}
+    if ratios_now and mixed:              # bus legs to and from the metro too
+        mixed = metro_options(a, b, minute, d, eta=ratios_now)
+    if ratios_now:                        # the trips shown, timed with the ETA Calculator's ride times
+        opts = [evaluate(o["_key"], minute, d, a, b, live_eta=(lives[o["_key"]] or {}).get("eta"), eta=ratios_now)
                 | {"_key": o["_key"]} for o in opts]
+    for o in opts + mixed:
+        mark_traffic(o, traffic)
         if starts is not None:            # and the nearby-stop list agrees with the cards
             shown = {o["legs"][0]["board_key"] for o in opts}
             starts = place_starts(place_a, opts + [o for o in pool if o["legs"][0]["board_key"] not in shown])
@@ -986,7 +1048,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
                 starts=starts, best_start=(best_bus["legs"][0]["board_key"] if is_place(a) and best_bus else None),
                 start=a[4] if is_place(a) and len(a) > 4 else None,
                 mode=mode, options=by_mode[mode], by_mode=by_mode, counts=dict(bus=len(opts), metro=len(mixed)),
-                compare=compare, departure_curve=times, tip=tip,
+                compare=compare, departure_curve=times, tip=tip, traffic=bool(traffic),
                 hidden_low_data=hidden_low_data, only_low_data=only_low_data,
                 note="Crowding from October 2026 e-tickets. Ride times from how long buses really took between "
                      "stops (GPS, October 2026); waits from the live bus feed when it shows the next bus, otherwise "

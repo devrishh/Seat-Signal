@@ -1002,3 +1002,46 @@ p .mline { margin-right: 12px; vertical-align: -1px; }
 .map-pop .map-pop-btns { margin-right: -26px; }
 .leaflet-control-container .leaflet-top { transition: opacity 150ms ease; }
 .pop-open .leaflet-control-container .leaflet-top { opacity: 0; pointer-events: none; }
+
+/* the stop card, attached under the map */
+.map-dock { position: relative; margin-top: var(--sm); padding: 12px 14px; border-radius: 14px; background: var(--surface); color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line), 0 6px 18px rgba(0, 0, 0, .10); animation: dock-in 200ms var(--ease-out); }
+.map-dock[hidden] { display: none; }
+.map-dock.swap { animation: none; }
+@keyframes dock-in { from { opacity: 0; transform: translateY(-6px); } }
+.map-dock-x { position: absolute; top: 9px; right: 9px; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 50%;
+  background: var(--seg-bg); color: var(--ink); cursor: pointer; touch-action: manipulation; }
+.map-dock-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.map-dock-x:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.map-dock .map-pop { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 0; min-width: 0; }
+.map-dock .map-pop > b { flex: 1 0 100%; padding-right: 40px; font-size: 15px; line-height: 20px; }
+.map-dock .map-pop > small { flex: 1 0 100%; padding-right: 40px; }
+.map-dock .map-pop .take-me { width: auto; flex: 0 0 auto; min-height: 38px; margin: 8px 0 0; padding: 0 14px; font-size: 14px; }
+.map-dock .map-pop-links { flex: 1 1 auto; margin: 8px 0 0; }
+.map-dock .map-pop .map-pop-btns { flex: 1 0 100%; margin: 8px 0 0; }
+@media (prefers-reduced-motion: reduce) { .map-dock { animation: none; } }
+
+/* the chosen stop */
+.sdot.is-sel { z-index: 1000 !important; outline: 3px solid rgba(34, 34, 34, .28); outline-offset: 1px; }
+[data-theme="dark"] .sdot.is-sel { outline-color: rgba(232, 236, 241, .45); }
+.map-pin.is-sel .pin-pill { outline: 2px solid var(--map-ctl-ink); outline-offset: 1px; }
+.leaflet-tooltip.map-label, [data-theme="dark"] .leaflet-tooltip.map-label { white-space: nowrap; max-width: none; border: 0; border-radius: 999px; padding: 6px 11px; background: #222222; color: #FFFFFF;
+  box-shadow: var(--map-shadow); font: 700 13px/16px "Hanken Grotesk", system-ui, sans-serif; }
+[data-theme="dark"] .leaflet-tooltip.map-label { background: #E8ECF1; color: #11171F; }
+.leaflet-tooltip.map-label::before { display: none; }
+.pill.ok { color: var(--ok); background: var(--ok-soft); }
+.kv-sub.traffic-sub { color: var(--muted); }
+
+/* metro stations on the maps: the app's metro sign in a white disc ringed in the line's colour */
+.mstn { width: 0; height: 0; }
+.mstn span { position: absolute; left: -12px; top: -12px; display: grid; place-items: center; width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%;
+  background: #FFFFFF; color: var(--lc); border: 2.5px solid var(--lc); box-shadow: 0 1px 3px rgba(0, 0, 0, .3); cursor: pointer; transition: transform 160ms var(--ease-out); }
+.mstn.x span { box-shadow: 0 0 0 2px var(--lc2), 0 1px 4px rgba(0, 0, 0, .35); }
+.mstn span svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mstn span::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; }      /* a forgiving tap target */
+@media (hover: hover) and (pointer: fine) { .mstn:hover span { transform: scale(1.1); } }
+.mstn.is-sel span { outline: 3px solid rgba(34, 34, 34, .28); outline-offset: 2px; transform: scale(1.12); }
+[data-theme="dark"] .mstn span { background: #11171F; }
+[data-theme="dark"] .mstn.is-sel span { outline-color: rgba(232, 236, 241, .45); }
+.pop-lines { display: inline-flex; flex-wrap: wrap; gap: 2px 12px; }
+.pop-lines .mline { font-size: 12px; font-weight: 500; color: var(--muted); }

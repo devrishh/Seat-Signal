@@ -39,8 +39,11 @@ If one refuses (bad key, billing off, quota used up), the map steps down to the 
 | --- | --- | --- |
 | Google | `google_maps_key.txt` | `GOOGLE_MAPS_KEY` |
 | CARTO | `carto_key.txt` | `CARTO_KEY` |
+| Google live traffic (server key, Routes API only) | `google_routes_key.txt` | `GOOGLE_ROUTES_KEY` |
 
-Browsers send these keys with every map tile, so visitors can see them by design. Restrict the Google key in the Google Cloud console to your site's addresses (for example `https://dtc-seat-signal.vercel.app/*` and `http://localhost:8000/*`) and to the Maps JavaScript API only, and set a daily quota.
+**Live traffic.** For trips leaving now, each bus leg's ride time is scaled by how much slower or faster Google's Routes API says that stretch of road is than usual for this hour (live traffic now, against Google's forecast for the same time a week ahead). This needs its own server key, because the map key is locked to the site's address and Google refuses it from a server. `/api/traffic_check` says whether it is working. Without the key, trips keep their usual times.
+
+The map keys go to the browser: browsers send them with every map tile, so visitors can see them by design. Restrict the Google key in the Google Cloud console to your site's addresses (for example `https://dtc-seat-signal.vercel.app/*` and `http://localhost:8000/*`) and to the Maps JavaScript API only, and set a daily quota.
 
 ### Hosting
 

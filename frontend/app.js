@@ -467,21 +467,77 @@ const stretchText = (a, b, v) => v == null ? `${esc(a)} to ${esc(b)}`
 /* Stop dots are DOM markers with a fixed size in CSS, so they stay the same size while zooming. */
 const dotIcon = (kind = "stop") => L.divIcon({ className: `sdot sdot-${kind}`, iconSize: null, html: "" });
 
+/* A stop card opens just under the map, attached to it, so it never covers the stops around it: the next
+   tap reaches the next stop, tapping another stop swaps the card, and tapping the map, × or Escape closes it.
+   The chosen stop is marked on the map. */
+function openCard(map, content, marker) {
+  if (!map || !alive(map)) return;
+  const box = map.getContainer();
+  let dock = map._dock;
+  if (!dock || !dock.isConnected) {
+    dock = map._dock = document.createElement("div");
+    dock.className = "map-dock"; dock.hidden = true;
+    dock.setAttribute("role", "region"); dock.setAttribute("aria-label", "Selected stop"); dock.setAttribute("aria-live", "polite");
+    box.insertAdjacentElement("afterend", dock);
+    map.on("click", () => closeCard(map));
+    dock.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCard(map); });
+  }
+  dock.innerHTML = `<button type="button" class="map-dock-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+  dock.appendChild(content);
+  dock.querySelector(".map-dock-x").onclick = () => closeCard(map);
+  const wasOpen = !dock.hidden;
+  dock.hidden = false; dock.classList.toggle("swap", wasOpen); box.classList.add("card-open");
+  map._cardMk?.getElement()?.classList.remove("is-sel");
+  map._cardMk = marker || null;
+  marker?.getElement()?.classList.add("is-sel");
+}
+function closeCard(map) {
+  const dock = map?._dock;
+  if (!dock || dock.hidden) return;
+  dock.hidden = true; map.getContainer().classList.remove("card-open");
+  map._cardMk?.getElement()?.classList.remove("is-sel"); map._cardMk = null;
+}
+const cardOn = (mk, make) => mk.on("click", () => openCard(mk._map, make(), mk));
 function stopPopup(s, { pick } = {}) {
   const box = document.createElement("div"); box.className = "map-pop";
   if (/^m\d+$/.test(s.key || "")) {                   // a metro station: plan to or from its spot
-    const pk = s.lat != null ? placeKey(s.lat, s.lon, `${s.name} metro station`) : null;
-    box.innerHTML = `<b>${esc(s.name)}</b><small>${s.note ? esc(s.note) : "Metro station"}</small>
+    const pk = s.lat != null ? placeKey(s.lat, s.lon, s.name) : null;     // a station is planned as a place at the station
+    const lines = (s.line_names || []).map((n, i) => lineChip({ name: n, color: s.line_colors[i] })).join("");
+    box.innerHTML = `<b>${esc(s.name)}</b><small>${s.note ? esc(s.note) : lines ? `<span class="pop-lines">${lines}</span>` : "Metro station"}</small>
       ${s.lat != null ? takeMe([s.lat, s.lon], true, s.from, "btn primary") : ""}
-      <p class="map-pop-links">${pk ? `<a href="#/plan?from=${enc(pk)}">Plan from here</a><a href="#/plan?to=${enc(pk)}">Plan to here</a>` : ""}<a href="#/station/${enc(s.key)}">Station details</a></p>`;
+      ${pick && pk ? `<div class="map-pop-btns"><button type="button" class="btn secondary" data-w="from">Start here</button><button type="button" class="btn primary" data-w="to">Go here</button></div>` : ""}
+      <p class="map-pop-links">${pk && !pick ? `<a href="#/plan?from=${enc(pk)}">Plan from here</a><a href="#/plan?to=${enc(pk)}">Plan to here</a>` : ""}<a href="#/station/${enc(s.key)}">Station details</a></p>`;
+    if (pick && pk) $$("button[data-w]", box).forEach((b) => (b.onclick = () => { const map = liveMaps.find((m) => m.getContainer().contains(box)); closeCard(map); pick(b.dataset.w, { key: pk, name: s.name }); }));
     return box;
   }
   box.innerHTML = `<b>${esc(s.name)}</b>${s.note ? `<small>${esc(s.note)}</small>` : s.routes ? `<small>${plural(s.routes, "route")}${s.volume ? ` · ${inr(s.volume)} trips in October` : ""}</small>` : ""}
     ${s.lat != null ? takeMe([s.lat, s.lon], false, s.from, "btn primary") : ""}
     ${pick ? `<div class="map-pop-btns"><button type="button" class="btn secondary" data-w="from">Start here</button><button type="button" class="btn primary" data-w="to">Go here</button></div>` : ""}
-    <p class="map-pop-links">${pick ? "" : `<a href="#/plan?from=${enc(s.key)}">Plan from here</a><a href="#/plan?to=${enc(s.key)}">Plan to here</a>`}<a href="#/stop/${enc(s.key)}">Every bus here</a></p>`;
-  if (pick) $$("button", box).forEach((b) => (b.onclick = () => pick(b.dataset.w, s)));
+    ${s.key ? `<p class="map-pop-links">${pick ? "" : `<a href="#/plan?from=${enc(s.key)}">Plan from here</a><a href="#/plan?to=${enc(s.key)}">Plan to here</a>`}<a href="#/stop/${enc(s.key)}">Every bus here</a></p>` : ""}`;
+  if (pick) $$("button[data-w]", box).forEach((b) => (b.onclick = () => { const map = liveMaps.find((m) => m.getContainer().contains(box)); closeCard(map); pick(b.dataset.w, s); }));
   return box;
+}
+
+/* Metro stations on the maps, from zoom 12: the app's metro sign in the line's colour (an interchange
+   carries its second line as an outer ring). Tapping one opens the same card as a bus stop. */
+let stationsCache = null;
+const allStations = () => (stationsCache ||= api("/api/metro/stations?limit=1000").catch(() => []));
+async function stationsLayer(m, { pick } = {}) {
+  if (!m.getPane("stations")) { m.createPane("stations"); m.getPane("stations").style.zIndex = 595; }
+  const list = await allStations();
+  if (!alive(m) || !list.length) return;
+  const group = L.layerGroup();
+  list.forEach((s) => {
+    const c = s.line_colors || [], ring = c[1] ? `;--lc2:${c[1]}` : "";
+    const mk = L.marker([s.lat, s.lon], {
+      icon: L.divIcon({ className: `mstn${c[1] ? " x" : ""}`, iconSize: null, html: `<span style="--lc:${c[0] || "var(--brand)"}${ring}">${IC.metro}</span>` }),
+      pane: "stations", keyboard: false, riseOnHover: true, title: `${s.name} metro station` })
+      .bindTooltip(esc(s.name), { direction: "auto", offset: [0, -12] });
+    cardOn(mk, () => stopPopup(s, { pick }));
+    group.addLayer(mk);
+  });
+  const sync = () => alive(m) && (m.getZoom() >= 12 ? m.addLayer(group) : m.removeLayer(group));
+  m.on("zoomend", sync); sync();
 }
 
 /* Every known stop, drawn only where you are looking (keeps thousands of stops fast).
@@ -500,8 +556,8 @@ async function stopsLayer(m, { pick } = {}) {
     want.forEach((s) => {
       if (shown.has(s.key)) return;
       const mk = L.marker([s.lat, s.lon], { icon: dotIcon("bg"), pane: "stops", keyboard: false, riseOnHover: true })
-        .bindTooltip(esc(s.name), { direction: "auto", offset: [0, -6] })
-        .bindPopup(() => stopPopup(s, { pick }), { offset: [0, -4], maxWidth: 280 });
+        .bindTooltip(esc(s.name), { direction: "auto", offset: [0, -6] });
+      cardOn(mk, () => stopPopup(s, { pick }));
       group.addLayer(mk); shown.set(s.key, mk);
     });
   };
@@ -534,7 +590,8 @@ function drawRide(layer, shape, profile, names, { ends = true, keys = [], map = 
       .bindTooltip(esc(names[k]), { direction: "auto", offset: [0, -7] });
     mk._v = v;
     mk.on("add", () => v != null && mk.getElement()?.style.setProperty("--dc", fillOf(mk._v)));
-    if (keys[k]) mk.bindPopup(() => stopPopup({ ...(stopInfo?.(k) || { key: keys[k], name: names[k] }), lat: p[0], lon: p[1] }), { offset: [0, -6], maxWidth: 280 });
+    // every stop on the line opens a card: with its links when we know the stop, with directions always
+    cardOn(mk, () => stopPopup({ ...(stopInfo?.(k) || { key: keys[k], name: names[k] }), lat: p[0], lon: p[1] }));
     mk.addTo(end ? layer : mids); dots.push(mk);
   });
   if (map) {   // stop dots along the line appear once zoomed in, so the overview stays a clean line
@@ -771,13 +828,14 @@ function setupPlanMap() {
   const choose = (which, s) => {
     const before = { f: { v: fi.value, k: fi.dataset.key }, t: { v: ti.value, k: ti.dataset.key }, hash: location.hash };
     offerUndo(which === "from" ? `Start set to ${s.name}` : `Destination set to ${s.name}`, before);
-    planMap.closePopup();
+    closeCard(planMap);
     setStop(which === "from" ? fi : ti, { key: s.key, name: s.name });
     (which === "from" ? fi : ti).closest(".field").classList.remove("error");
     if (fi.dataset.key && ti.dataset.key && fi.dataset.key !== ti.dataset.key) $("#plan-form").requestSubmit();
     else (which === "from" ? ti : fi).focus({ preventScroll: true });
   };
   fitControl(planMap, "Show whole trip", () => (tripLayer.getLayers().length ? fitTo(planMap, tripLayer, 24) : planMap.setView(DELHI, 11)));
+  stationsLayer(planMap, { pick: choose }).catch(() => {});
   stopsLayer(planMap, { pick: choose }).then((list) => {
     $("#near-me").onclick = async () => {
       const btn = $("#near-me");
@@ -885,7 +943,7 @@ function showTripOnMap(o, i) {
     const pin = (p, kind, key, name, note, v) => p && L.marker(p, {
         icon: L.divIcon({ className: `map-pin pin-${kind}`, iconSize: null, html: `<span class="pin-pill">${kind === "board" ? (metro ? IC.metro : IC.bus) : ""}${esc(name)}</span><i class="pin-dot"></i>` }),
         keyboard: true, title: note, zIndexOffset: kind === "board" ? 1000 : 900, riseOnHover: true })
-      .bindPopup(() => stopPopup({ key, name, note, lat: p[0], lon: p[1], from: kind === "board" && n === 0 ? lastPlan?.origin_point : null }), { offset: [0, -30], maxWidth: 280 })
+      .on("click", (e) => openCard(planMap, stopPopup({ key, name, note, lat: p[0], lon: p[1], from: kind === "board" && n === 0 ? lastPlan?.origin_point : null }), e.target))
       .on("add", (e) => v != null && e.target.getElement()?.style.setProperty("--dc", fillOf(v))).addTo(tripLayer);
     if (n === 0) pin(a, "board", l.board_key, l.board, `Board ${what} here, about ${clock(toMin(l.depart))}`, first);
     else pin(a, "xfer", l.board_key, l.board, `Change to ${what} here, about ${clock(toMin(l.depart))}`, first);
@@ -973,6 +1031,10 @@ function wireStarts(p) {
    and one line saying where each wins. Both lists come in one answer, so switching is instant. */
 /* The big number on a trip is the time on the bus or train only. Waiting and walking (to the stop,
    between platforms, in and out of stations) are said underneath, with the door-to-door total. */
+/* Live traffic (Google), when the trip leaves now: how the roads compare with the usual for this hour. */
+const trafficLine = (o) => o.traffic_pct == null ? ""
+  : `<small class="kv-sub traffic-sub">${Math.abs(o.traffic_pct) < 5 ? "Live traffic from Google: about usual for this hour"
+    : `Live traffic from Google: ${Math.abs(o.traffic_pct)}% ${o.traffic_pct > 0 ? "slower" : "faster"} than usual, included`}</small>`;
 const legRide = (l) => (toMin(l.arrive) - toMin(l.depart) + 1440) % 1440;
 const rideMin = (o) => o.legs.reduce((t, l) => t + legRide(l), 0);
 const rideWord = (o) => o.legs.every((l) => l.mode === "metro") ? "on the train" : o.legs.some((l) => l.mode === "metro") ? "riding" : "on the bus";
@@ -1032,7 +1094,8 @@ function renderPlan(p, from, to) {
   }
   const cards = p.options.map((o, i) => {
     const tags = (o.live ? `<span class="pill live">Live: bus ${o.live.stops_away ? `due in ${plural(o.live.eta, "minute")}` : "at the stop"}</span>` : "") + o.tags.map((t) => `<span class="pill brand">${t === "Fastest" ? "Arrives first" : t}</span>`).join("") + (o.confidence === "low" ? `<span class="pill warn">Limited data</span>` : "")
-      + (o.time_source === "estimate" ? `<span class="pill warn">Time estimated</span>` : "");
+      + (o.time_source === "estimate" ? `<span class="pill warn">Time estimated</span>` : "")
+      + (o.traffic_min >= 2 ? `<span class="pill warn">Traffic +${o.traffic_min} min</span>` : o.traffic_min <= -2 ? `<span class="pill ok">Clear roads −${-o.traffic_min} min</span>` : "");
     const isM = (l) => l.mode === "metro";
     const anyM = o.legs.some(isM);
     const badge = (l) => isM(l) ? lineChip({ name: l.line_name, color: l.color }) : plate(l.route, "sm");
@@ -1072,7 +1135,7 @@ function renderPlan(p, from, to) {
       ${takeMe(o.legs[0].shape?.stops?.[0], o.legs[0].mode === "metro", p.origin_point, "btn secondary take-me-row")}
       <div class="kv"><span>How often it comes</span><b>${often(o.legs[0]).replace(/^a /, "A ").replace(/^few/, "Few").replace(/^timetable/, "Timetable").replace(/^trains/, "Trains")}</b></div>
       <div class="kv"><span>You reach ${esc(o.end_gap_km ? o.legs[o.legs.length - 1].alight : p.destination)}</span><b class="tnum">about ${clock(toMin(o.arrive))}<small class="kv-sub">${o.legs.every(isM) ? "metro times from the DMRC timetable"
-        : (o.time_source === "eta" ? "bus ride time from Transport Stack ETA" : o.time_source === "eta+gps" ? "bus ride times from Transport Stack ETA, one part from bus GPS" : "Transport Stack ETA didn't answer; bus ride time from bus GPS").replace(/^bus ride/, anyM ? "bus ride" : "ride").replace("; bus ride", anyM ? "; bus ride" : "; ride") + (anyM ? ", metro from the DMRC timetable" : "")}</small></b></div>
+        : (o.time_source === "eta" ? "bus ride time from Transport Stack ETA" : o.time_source === "eta+gps" ? "bus ride times from Transport Stack ETA, one part from bus GPS" : "Transport Stack ETA didn't answer; bus ride time from bus GPS").replace(/^bus ride/, anyM ? "bus ride" : "ride").replace("; bus ride", anyM ? "; bus ride" : "; ride") + (anyM ? ", metro from the DMRC timetable" : "")}</small>${trafficLine(o)}</b></div>
       ${o.fare != null ? `<div class="kv"><span>Fare per person${anyM ? "" : ", e-ticket"}${o.legs.length > 1 && o.legs.filter((l) => l.fare != null).length > 1 ? `<br><small class="t-caption">${anyM ? "bus e-ticket and metro ticket" : "one ticket per bus"}: ${o.legs.filter((l) => l.fare != null).map((l) => rupees(l.fare)).join(" + ")}</small>` : ""}${o.legs.some((l) => !isM(l)) ? `<br><small class="t-caption">${anyM ? "Buses free for women with a Pink pass" : "Free for women with a Pink pass"}</small>` : ""}</span><b class="tnum">${rupees(o.fare)}</b></div>` : ""}
       ${o.km != null ? `<div class="kv"><span>${anyM ? "Distance" : "Distance by bus"}</span><b class="tnum">${o.km} km</b></div>` : ""}
       <div class="kv"><span>Crowding</span><b class="tnum">${o.crowd} of 100 · ${o.level}</b></div>
@@ -1333,7 +1396,7 @@ async function pageStation(key) {
     }
     const m = makeMap($("#stop-map"), { center: [s.lat, s.lon], zoom: 15.5 });
     if (m) {
-      stopsLayer(m).catch(() => {});
+      stopsLayer(m).catch(() => {}); stationsLayer(m).catch(() => {});
       L.marker([s.lat, s.lon], { icon: dotIcon("here"), keyboard: false, zIndexOffset: 1000 }).bindTooltip(esc(s.name), { permanent: true, direction: "top", offset: [0, -11], className: "map-label" }).addTo(m);
       fitControl(m, "Back to this station", () => m.setView([s.lat, s.lon], 15.5));
     }
@@ -1447,9 +1510,9 @@ async function pageStop(key) {
     wireHeat();
     const m = s.lat != null && makeMap($("#stop-map"), { center: [s.lat, s.lon], zoom: 15.5 });
     if (m) {
-      stopsLayer(m).catch(() => {});
+      stopsLayer(m).catch(() => {}); stationsLayer(m).catch(() => {});
       L.marker([s.lat, s.lon], { icon: dotIcon("here"), keyboard: false, zIndexOffset: 1000 }).bindTooltip(esc(s.name), { permanent: true, direction: "top", offset: [0, -11], className: "map-label" })
-        .bindPopup(() => stopPopup({ key: s.key, name: s.name, routes: s.route_count, volume: s.volume, lat: s.lat, lon: s.lon }), { offset: [0, -8], maxWidth: 280 }).addTo(m);
+        .on("click", (e) => openCard(m, stopPopup({ key: s.key, name: s.name, routes: s.route_count, volume: s.volume, lat: s.lat, lon: s.lon }), e.target)).addTo(m);
       fitControl(m, "Back to this stop", () => m.setView([s.lat, s.lon], 15.5));
     }
   } catch (e) { view.innerHTML = `<div class="page">${errorBox(e.message)}</div>`; }
