@@ -133,7 +133,7 @@
     "Every bus between these stops has thin or unclear ticket data for October, so these times and crowding levels are rough.": "इन स्टॉप के बीच हर बस का अक्टूबर का टिकट डेटा कम या अस्पष्ट है, इसलिए ये समय और भीड़ मोटा अनुमान हैं।",
     "Walk instead": "पैदल जाएँ", "No buses found": "कोई बस नहीं मिली",
     "Show metro trips": "मेट्रो यात्राएँ दिखाएँ", "Show metro": "मेट्रो दिखाएँ", "Finding metro": "मेट्रो खोज रहे हैं", "Finding buses": "बसें खोज रहे हैं",
-    "No trip": "कोई यात्रा नहीं", "Traffic": "ट्रैफ़िक", "Show live traffic from Google": "Google से अभी का ट्रैफ़िक देखें", "Traffic isn't available right now": "ट्रैफ़िक अभी उपलब्ध नहीं है", "Metro stations": "मेट्रो स्टेशन", "We'll find the stations near you": "हम आपके पास के स्टेशन ढूँढेंगे",
+    "No trip": "कोई यात्रा नहीं", "Every bus here": "यहाँ की हर बस", "Station details": "स्टेशन की जानकारी", "Take me to the stop": "मुझे स्टॉप तक ले चलें", "Take me to the station": "मुझे स्टेशन तक ले चलें", "Zoom in": "ज़ूम इन", "Zoom out": "ज़ूम आउट", "Traffic": "ट्रैफ़िक", "Show live traffic from Google": "Google से अभी का ट्रैफ़िक देखें", "Traffic isn't available right now": "ट्रैफ़िक अभी उपलब्ध नहीं है", "Metro stations": "मेट्रो स्टेशन", "We'll find the stations near you": "हम आपके पास के स्टेशन ढूँढेंगे",
     "Bus stop, place or your location": "बस स्टॉप, जगह या आपकी लोकेशन", "Bus stop or place": "बस स्टॉप या जगह",
     "Metro station, place or your location": "मेट्रो स्टेशन, जगह या आपकी लोकेशन", "Metro station or place": "मेट्रो स्टेशन या जगह",
     'No station or place by that name. Try part of it, such as "Rajiv".': 'इस नाम का कोई स्टेशन या जगह नहीं मिली। नाम का कुछ हिस्सा लिखें, जैसे "Rajiv"।',
@@ -270,6 +270,9 @@
     [/^(Calmer|Busier) than half an hour before\. Busiest at (.+)\.$/, (m) => `आधे घंटे पहले से ${m[1] === "Calmer" ? "कम" : "ज़्यादा"} भीड़। सबसे ज़्यादा भीड़ ${m[2]} पर।`],
     [/^About as busy as half an hour before\. Busiest at (.+)\.$/, (m) => `आधे घंटे पहले जितनी ही भीड़। सबसे ज़्यादा भीड़ ${m[1]} पर।`],
     [/^Towards (.+)$/, (m) => `${m[1]} की ओर`],
+    [/^Board (.+) here, about (.+)$/, (m) => `यहाँ से ${m[1]} लें, लगभग ${m[2]}`],
+    [/^Change to (.+) here, about (.+)$/, (m) => `यहाँ ${m[1]} में बदलें, लगभग ${m[2]}`],
+    [/^Get off here, about (.+)$/, (m) => `यहाँ उतरें, लगभग ${m[1]}`],
     [/^(Bus|Metro): (.+)\.$/, (m) => {
       const part = (x) => x.replace(/^arrives (\d+) min sooner$/, "$1 मिनट पहले पहुँचाए").replace(/^(₹[\d.,]+) cheaper$/, "$1 सस्ता").replace(/^less crowded$/, "कम भीड़");
       const xs = m[2].split(/, | and /).map(part);

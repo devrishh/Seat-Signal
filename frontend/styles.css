@@ -931,3 +931,74 @@ p .mline { margin-right: 12px; vertical-align: -1px; }
 .map-chip:disabled { opacity: .5; cursor: default; }
 .map-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .traffic-tiles { opacity: .85; }
+
+/* ================================================================
+   Maps, Airbnb-style: a borderless rounded map, white floating controls with soft shadows,
+   thin crowd lines, name pills for where you board and get off, and card popups.
+   ================================================================ */
+:root { --map-shadow: 0 0 0 1px rgba(0, 0, 0, .04), 0 2px 6px rgba(0, 0, 0, .16); --map-ctl: #FFFFFF; --map-ctl-ink: #222222; }
+[data-theme="dark"] { --map-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 2px 8px rgba(0, 0, 0, .5); --map-ctl: #18212B; --map-ctl-ink: #E8ECF1; }
+.map { border: 0; border-radius: 16px; }
+.leaflet-top.leaflet-right .leaflet-control { margin: 12px 12px 0 0; }
+.leaflet-top.leaflet-left .leaflet-control { margin: 12px 0 0 12px; }
+
+/* zoom stack */
+.leaflet-bar, [data-theme="dark"] .leaflet-bar { border: 0 !important; border-radius: 8px !important; box-shadow: var(--map-shadow) !important; overflow: hidden; }
+.leaflet-bar a, [data-theme="dark"] .leaflet-bar a, [data-theme="dark"] .leaflet-bar a:hover { width: 36px !important; height: 36px !important; line-height: 36px !important;
+  background: var(--map-ctl) !important; color: var(--map-ctl-ink) !important; font: 400 20px/36px system-ui, sans-serif !important; border-bottom: 1px solid var(--line) !important; }
+.leaflet-bar a:last-child { border-bottom: 0 !important; }
+@media (hover: hover) and (pointer: fine) { .leaflet-bar a:hover { background: var(--row-hover) !important; } }
+
+/* round "show the whole route" button, above the zoom stack */
+.map-round { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--map-ctl); color: var(--map-ctl-ink);
+  box-shadow: var(--map-shadow); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform var(--press) var(--ease-out); }
+.map-round svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.map-round:active { transform: scale(0.94); }
+.map-round:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.leaflet-top.leaflet-right .leaflet-control:has(> .map-round), .leaflet-top.leaflet-right > .map-round { margin-bottom: 0; }
+
+/* Traffic: a pill, top left; black when on, as Airbnb marks the chosen pin */
+.map-ctl { margin: 12px 0 0 12px !important; }
+.map-btn.map-chip, [data-theme="dark"] .map-btn.map-chip { height: 34px; border: 0; border-radius: 999px; background: var(--map-ctl); color: var(--map-ctl-ink); box-shadow: var(--map-shadow); font: 600 13px/34px "Hanken Grotesk", system-ui, sans-serif; padding: 0 14px 0 11px; }
+.map-chip.on, [data-theme="dark"] .map-chip.on { background: #222222; color: #FFFFFF; border: 0; }
+[data-theme="dark"] .map-chip.on { background: #E8ECF1; color: #11171F; }
+
+/* stops along the line: small, quiet */
+.sdot-mid { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-width: 2px; }
+.sdot-end, .sdot-board, .sdot-xfer { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-width: 2.5px; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+
+/* trip pins: a name pill over a dot in the line's colour */
+.map-pin { width: 0; height: 0; }
+.pin-dot { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; background: var(--dc, var(--ink)); border: 2.5px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+.pin-pill { position: absolute; left: 0; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 5px; max-width: 170px; padding: 6px 11px;
+  border-radius: 999px; background: var(--map-ctl); color: var(--map-ctl-ink); box-shadow: var(--map-shadow); font: 700 13px/16px "Hanken Grotesk", system-ui, sans-serif;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: transform 160ms var(--ease-out); }
+.pin-pill svg { width: 14px; height: 14px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pin-board .pin-pill { background: #222222; color: #FFFFFF; }
+[data-theme="dark"] .pin-board .pin-pill { background: #E8ECF1; color: #11171F; }
+@media (hover: hover) and (pointer: fine) { .map-pin:hover .pin-pill { transform: translateX(-50%) scale(1.05); } }
+
+/* popups as cards */
+.leaflet-popup-content-wrapper, [data-theme="dark"] .leaflet-popup-content-wrapper { border: 0; border-radius: 16px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); }
+.leaflet-popup-tip-container { display: none; }
+.leaflet-popup-content { margin: 16px; }
+.leaflet-container a.leaflet-popup-close-button { top: 10px; right: 10px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: var(--map-ctl); color: var(--map-ctl-ink); box-shadow: var(--map-shadow); font: 400 18px/26px system-ui, sans-serif; }
+.map-pop { gap: 6px; min-width: 220px; padding-right: 22px; }
+.map-pop b { font-size: 15px; line-height: 20px; }
+.map-pop small { font-size: 13px; line-height: 18px; }
+.map-pop .take-me { margin-top: 6px; }
+.map-pop .map-pop-btns { padding-right: 0; margin-right: -22px; }
+
+/* Take me to the stop / station */
+.take-me { display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; }
+.take-me svg { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.map-pop .take-me { width: calc(100% + 22px); min-height: 42px; font-size: 14px; color: var(--on-brand); }
+.take-me-row { width: 100%; min-height: 42px; margin-top: var(--sm); font-size: 14px; }
+.take-me-head { width: auto; margin-top: var(--md); padding: 0 var(--lg); min-height: 40px; font-size: 14px; }
+.map-pop { padding-right: 26px; }
+.map-pop .take-me { width: calc(100% + 26px); }
+.map-pop-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; margin-right: -26px; font-size: 13px; font-weight: 600; }
+.map-pop-links a { color: var(--ink) !important; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+.map-pop .map-pop-btns { margin-right: -26px; }
+.leaflet-control-container .leaflet-top { transition: opacity 150ms ease; }
+.pop-open .leaflet-control-container .leaflet-top { opacity: 0; pointer-events: none; }

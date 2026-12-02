@@ -82,6 +82,13 @@ const Basemap = (() => {
   function loadGoogle(key) {
     return (gReady ||= new Promise((ok, no) => {
       window.gm_authFailure = () => { googleDown = true; no(new Error("Google refused the key")); Basemap._stepDown?.(); };
+      // Without billing (or with the API off or this site not on the key), Google still draws a map, but dimmed and
+      // stamped "For development purposes only", and says why in the console. On those errors we use CARTO instead.
+      const said = console.error;
+      console.error = function (...a) {
+        try { if (/(BillingNotEnabled|ApiNotActivated|ApiTargetBlocked|RefererNotAllowed|InvalidKey|ExpiredKey|DeletedApiProject)MapError/.test(a.join(" "))) { googleDown = true; no(new Error("Google map not usable")); Basemap._stepDown?.(); } } catch {}
+        return said.apply(this, a);
+      };
       window.__ssGoogleReady = ok;
       script(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&language=${lang() === "hi" ? "hi" : "en"}&region=IN&loading=async&callback=__ssGoogleReady`).catch(no);
     }).then(() => (L.gridLayer.googleMutant ? null : script("/vendor/googlemutant/Leaflet.GoogleMutant.js"))));
@@ -133,9 +140,9 @@ const Basemap = (() => {
     add(map) {
       if (map._trafficBtn) return;
       const Btn = L.Control.extend({
-        options: { position: "topright" },
+        options: { position: "topleft" },
         onAdd() {
-          const d = L.DomUtil.create("div", "map-ctl");   // sits under "Show whole route", same look
+          const d = L.DomUtil.create("div", "map-ctl");   // a pill, top left
           d.innerHTML = `<button type="button" class="map-btn map-chip" aria-pressed="false" title="Show live traffic from Google">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2.5" width="8" height="19" rx="4"/><circle cx="12" cy="7.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="16.5" r="1.4"/></svg><span>Traffic</span></button>`;
           L.DomEvent.disableClickPropagation(d);
