@@ -234,6 +234,7 @@ const Basemap = (() => {
     if (document.getElementById("ss-glass")) return;
     const ua = navigator.userAgent;
     if (/firefox/i.test(ua) || (/safari/i.test(ua) && !/chrome|chromium|crios|edg/i.test(ua))) return;
+    if (matchMedia("(pointer: coarse)").matches) return;   // phones: re-bending the map under each control every frame makes panning stutter
     document.body.insertAdjacentHTML("beforeend", `<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
       <filter id="ss-glass" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
         <feImage href="/vendor/liquid-glass/displacement.jpg" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="MAP"/>

@@ -916,7 +916,7 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
             o["end_gap_km"] = round(kb, 1)
             out.append(o)
     # keep the quickest of each way (same lines, changing at the same stations), and those close to the best
-    lines_of = lambda o: tuple(l["route"]["number"] for l in o["legs"] if l["mode"] == "metro")
+    lines_of = lambda o: tuple(l["route"]["number"] for l in o["legs"] if l["mode"] == "metro" or l["route"].get("feeder"))   # a feeder is its own way
     have = {lines_of(o) for o in out}
     best = {}
     for o in out:
@@ -1550,6 +1550,13 @@ def validation():
 
 @app.get("/")
 def index():
+    return FileResponse(FRONTEND / "index.html")
+
+
+@app.get("/feeder-service")
+@app.get("/feeder-service/")
+def feeder_site():
+    """The metro feeder plan and its preview trip: the same app, opened on its own page."""
     return FileResponse(FRONTEND / "index.html")
 
 
