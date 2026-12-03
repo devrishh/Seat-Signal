@@ -1351,7 +1351,7 @@ input.cs-range::-moz-range-progress { background: transparent; }
 .ad-tip { position: absolute; left: 0; bottom: 36px; transform: translateX(-50%); width: max-content; max-width: min(74vw, 300px); text-align: center; overflow: hidden;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; padding: 7px 14px; border-radius: 18px; background: var(--ink); color: var(--surface); font-size: 14px; line-height: 20px; font-weight: 600;
   box-shadow: 0 6px 16px rgba(16, 24, 40, .22); transition: opacity 160ms ease, transform 220ms var(--ease-out); }
-.ad-tip:empty, .ad-tip.hide { opacity: 0; transform: translate(-50%, 6px); }
+.ad-tip:empty, .ad-tip.hide, .ad-tip.covered { opacity: 0; transform: translate(-50%, 6px); }
 .hs { position: fixed; z-index: 20; left: 0; right: 0; top: var(--hm-top, 64px); bottom: var(--hm-bot, 0px); display: flex; flex-direction: column;
   background: var(--surface); border-radius: 24px 24px 0 0; box-shadow: 0 -10px 30px rgba(16, 24, 40, .16), 0 -1px 0 var(--line); transform: translate3d(0, 50%, 0); will-change: transform; }
 .hs.settle { transition: transform 360ms cubic-bezier(.22, .9, .25, 1); }

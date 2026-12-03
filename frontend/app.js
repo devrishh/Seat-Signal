@@ -961,12 +961,11 @@ function homeMap() {
   };
   // floats stay in the map you can see (above the sheet), clear of the place name over the dot
   const seen = () => ({ x0: 0, y0: barBottom(), x1: mapEl.clientWidth, y1: (wide() ? mapEl.clientHeight : y) - 26 });   // clear of the map's credits line
-  floats = nearbyFloats(m, { aimAt, quiet: () => sheetPan, onPick: showStop, view: seen, avoid: () => {   // the name comes back over the dot as they rise
-    const w = Math.max(100, tip.offsetWidth) / 2 + 6;
-    return [[ax - w, ay - 36 - Math.max(34, tip.offsetHeight) - 4, ax + w, ay - 34]];
-  } });
+  const tipBox = () => { const w = Math.max(100, tip.offsetWidth) / 2 + 6; return [ax - w, ay - 36 - Math.max(34, tip.offsetHeight) - 4, ax + w, ay - 34]; };
+  floats = nearbyFloats(m, { aimAt, quiet: () => sheetPan, onPick: showStop, view: seen, avoid: () => [tipBox()],   // the name comes back over the dot as they rise
+    placedMust: (boxes) => tip.classList.toggle("covered", hits(tipBox(), boxes)) });   // the nearest stop or station wins over the place name
   let dropT;
-  m.on("movestart", () => { if (sheetPan) return; unpick(); look++; $(".ad-far", mapEl).hidden = true; clearTimeout(dropT); liftDot(dot, true); tip.classList.add("hide"); });
+  m.on("movestart", () => { if (sheetPan) return; unpick(); look++; $(".ad-far", mapEl).hidden = true; clearTimeout(dropT); liftDot(dot, true); tip.classList.add("hide"); tip.classList.remove("covered"); });
   m.on("moveend", () => {
     if (sheetPan) { sheetPan = false; return; }
     dropT = setTimeout(() => dot.classList.contains("up") && liftDot(dot, false), 60);
@@ -1287,7 +1286,7 @@ function closest(list, c, max, n, min = 0) {
 let measureCtx = null;
 const textW = (t, font) => { measureCtx ||= document.createElement("canvas").getContext("2d"); measureCtx.font = font; return measureCtx.measureText(t).width; };
 const hits = (r, list) => list.some((o) => r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]);
-function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view = null, avoid = () => [] }) {
+function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view = null, avoid = () => [], placedMust = () => {} }) {
   let timer = 0, seq = 0, group = null;
   function clear() {
     clearTimeout(timer); seq++;
@@ -1310,14 +1309,17 @@ function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view 
     // as many as fit in the map you can see, nearest first: full labels for the nearest few, then names, then just the vehicle
     const far = Math.max(...[[v.x0, v.y0], [v.x1, v.y0], [v.x0, v.y1], [v.x1, v.y1]].map((q) => c.distanceTo(m.containerPointToLatLng(q))));
     const want = { st: 6, bus: 10 }, placed = [];
-    const near = [...closest(stations, c, far, 40, 25).map((x) => [...x, true]), ...closest(stops, c, far, 80, 25).map((x) => [...x, false])].sort((x, y) => x[1] - y[1]);
-    for (const [s, d, st] of near) {
+    const near = [...closest(stations, c, far, 40).map((x) => [...x, true]), ...closest(stops, c, far, 80).map((x) => [...x, false])].sort((x, y) => x[1] - y[1]);
+    // the nearest stop and the nearest station always show (first, so the rest make room for them), even over the dot
+    const must = [near.find((x) => x[2]), near.find((x) => !x[2])].filter(Boolean).sort((x, y) => x[1] - y[1]), mustBoxes = [];
+    for (const [s, d, st] of [...must, ...near.filter((x) => !must.includes(x))]) {
       if (!want[st ? "st" : "bus"]) continue;
       const p = m.latLngToContainerPoint([s.lat, s.lon]);
       const veh = [p.x - 24, p.y - 40, p.x + 24, p.y + 4];
-      if (!inside(veh) || hits(veh, taken)) continue;
+      if (!inside(veh) || (!must.some((x) => x[0] === s) && hits(veh, taken))) continue;
       taken.push(veh); want[st ? "st" : "bus"]--;
-      const sub = `${st ? "Metro station" : "Bus stop"} · ${metres(d)}`;
+      if (must.some((x) => x[0] === s)) mustBoxes.push(veh);
+      const sub = `${st ? "Metro station" : "Bus stop"} · ${metres(Math.max(10, d))}`;
       const w = Math.ceil(Math.min(140, Math.max(textW(s.name, "600 12px 'Hanken Grotesk', sans-serif"), textW(sub, "500 11px 'Hanken Grotesk', sans-serif")))) + 20, h = 36;
       // a full label (name and distance) where there's room, else just the name on one line
       const w2 = Math.ceil(Math.min(84, textW(s.name, "600 11px 'Hanken Grotesk', sans-serif"))) + 16, h2 = 22;
@@ -1330,6 +1332,7 @@ function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view 
       }
       placed.push({ s, st, sub, lab, kind: st ? "metro" : "bus" });   // every bus is the green one (AC or not)
     }
+    placedMust(mustBoxes);                         // where the nearest ones went, for whatever must make way for them
     if (!placed.length) return;
     group = L.layerGroup(placed.map(({ s, st, sub, lab, kind }, i) => {
       const lc = st && s.line_colors?.[0] ? `--lc:${s.line_colors[0]};` : "";
