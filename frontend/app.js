@@ -783,7 +783,12 @@ async function pageHome() {
         ${modeSlide()}
         <div class="card rows hs-trips" id="home-trips">${tripsHTML()}</div>
         <div class="hs-tiles">${tiles.map(([h, k, t, sub]) => `<a class="hs-tile" href="${h}"><span class="hs-pic">${veh(k, k in FEAT_PIC ? "feat" : "")}</span><span class="hs-tx"><b>${t}</b><small>${sub}</small></span>${chev}</a>`).join("")}</div>
-        <div class="card live-card" id="live-card">${loading}</div>
+        <div class="hs-sec hs-live"><div class="section-title"><h3 class="t-heading" id="live-title">Bus crowd right now</h3><a class="link t-small-strong" id="live-all" href="#/crowd">See all</a></div>
+          <div class="card live-card" id="live-card">${loading}</div></div>
+        <div class="hs-sec hs-feed"><div class="section-title"><h3 class="t-heading">Metro feeder buses</h3><a class="link t-small-strong" href="/feeder-service">See the plan</a></div>
+          <a class="card feed-card" href="/feeder-service#/near"><div class="hp-head">${veh("bus", "hp-veh")}<b class="t-strong">Get to the metro faster</b></div>
+          <p class="t-small muted">Too far to walk to a station? Planned feeder buses would take you there, with a bus every few minutes.</p>
+          <span class="link t-small-strong">See feeder buses near you</span></a></div>
         <div class="two-col" id="home-lists"></div>
         <p class="t-small muted hs-foot"><a class="link" href="#/" data-tour>Take the tour</a><a class="link" href="#/about">How we know</a></p>
       </div>
@@ -1047,6 +1052,8 @@ async function homePulse(greet) {
       hint: `Delhi ${word} crowd index through the day. Use the arrow keys to read any time.` });
     $(".ci-back", card).onclick = () => ch.reset();
     const when = state.live ? "right now" : `at ${clock(state.minute)}`;
+    const lt = $("#live-title"); if (lt) lt.textContent = `${m === "metro" ? "Metro" : "Bus"} crowd ${when}`;
+    const la = $("#live-all"); if (la) la.href = m === "metro" ? "#/routes?mode=metro" : "#/crowd";
     lists.innerHTML = m === "metro" ? `
       <div><div class="section-title"><h3 class="t-heading">Busiest lines ${when}</h3><a class="link t-small-strong" href="#/routes?mode=metro">See all</a></div>
         <div class="card rows">${p.busiest.map(metroRow).join("")}</div></div>
