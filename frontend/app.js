@@ -1260,7 +1260,7 @@ let myCoords = null;                             // your location once known, fo
 /* The feeder service lives apart, at /feeder-service: the planned feeder buses (data/feeder_plan.json) and a
    preview trip (#/plan?...&preview=F-108-3) that may start with one. Nothing in a preview is live. */
 const FEED = /^\/feeder-service\/?$/.test(location.pathname);
-const previewOf = (p) => { const v = FEED && p?.get?.("preview"); return v && /^F-\d{3}-\d$/.test(v) ? v : null; };
+const previewOf = (p) => { const v = FEED && p?.get?.("preview"); return v && /^(F-\d{3}-\d|any)$/.test(v) ? v : null; };
 const previewNow = () => previewOf(new URLSearchParams(location.hash.split("?")[1] || ""));
 const farOff = (at) => !!myCoords && L.latLng(myCoords.latitude, myCoords.longitude).distanceTo(at) >= 40;
 function showFar(el, at) {
@@ -1641,7 +1641,7 @@ async function runPlan(from, to) {
   gos.forEach((b) => { b.disabled = true; b.innerHTML = `<span class="spinner"></span><span>${planMode === "metro" ? "Finding metro" : "Finding buses"}</span>`; });
   try {
     const start = new URLSearchParams(location.hash.split("?")[1] || "").get("start");
-    const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}&mode=${planMode}${start && isPlace(from) && planMode === "bus" ? `&start=${enc(start)}` : ""}${previewNow() && planMode === "metro" ? `&feeder=${previewNow()}` : ""}`);
+    const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}&mode=${planMode}${start && isPlace(from) && planMode === "bus" ? `&start=${enc(start)}` : ""}${FEED && planMode === "metro" ? `&feeder=${previewNow() || "any"}` : ""}`);
     renderPlan(p, from, to);
     wireStarts(p);
   } catch (e) { res.innerHTML = errorBox(e.message); }
@@ -1760,20 +1760,30 @@ function wirePlanSwitch() {
   $$("[data-pmode]").forEach((b) => (b.onclick = () => chooseMode(b.dataset.pmode)));
 }
 // the planned feeder, offered as a question before its trips are shown (preview only)
-const feederAsk = (o) => { const l = o.legs[0];
-  return `<div class="card fd-ask" role="region" aria-label="Suggestion"><p class="fd-tag t-caption">Suggestion</p><div class="hp-head">${veh("bus", "hp-veh")}<span><b>A feeder bus to ${esc(l.alight)}</b><small>${esc(l.route.number)}, from ${esc(l.board)}</small></span></div>
-    <p class="hp-next"><b class="tnum">${l.wait ? `In ${l.wait} min` : "Due now"}</b><span>Every ${l.every} min · ${l.minutes} min to the station · you reach ${esc(lastPlan?.destination || "there")} about ${clock(toMin(o.arrive))}</span></p>
+// a feeder at the start takes you to the metro; one at the end takes you on from the station you arrive at
+const nF = (o) => o.legs.filter((l) => l.route.feeder).length;
+const feederAsk = (o) => {
+  const one = (l) => l === o.legs[0]
+    ? `<div class="hp-head">${veh("bus", "hp-veh")}<span><b>A feeder bus to ${esc(l.alight)}</b><small>${esc(l.route.number)}, from ${esc(l.board)}</small></span></div>
+    <p class="hp-next"><b class="tnum">${l.wait ? `In ${l.wait} min` : "Due now"}</b><span>Every ${l.every} min · ${l.minutes} min to the station</span></p>`
+    : `<div class="hp-head">${veh("bus", "hp-veh")}<span><b>When you arrive, a feeder bus from ${esc(l.board)}</b><small>${esc(l.route.number)}, to ${esc(l.alight)}</small></span></div>
+    <p class="hp-next"><b class="tnum">${clock(toMin(l.depart))}</b><span>Every ${l.every} min · ${l.minutes} min ride</span></p>`;
+  return `<div class="card fd-ask" role="region" aria-label="Suggestion"><p class="fd-tag t-caption">Suggestion</p>
+    ${o.legs.filter((l) => l.route.feeder).map(one).join("")}
+    <p class="t-small muted">You reach ${esc(lastPlan?.destination || "there")} about ${clock(toMin(o.arrive))}.</p>
     <button type="button" class="btn secondary" id="fd-yes">See this trip</button>
-    <p class="hp-credit">Planned timetable: this bus doesn't run yet.</p></div>`; };
+    <p class="hp-credit">${nF(o) > 1 ? "Planned timetable: these buses don't run yet." : "Planned timetable: this bus doesn't run yet."}</p></div>`; };
 function renderPlan(p, from, to) {
   const res = $("#results");
   lastPlan = p; planFT = [from, to];
   if (p.by_mode) p.options = p.by_mode[planMode] || [];
   // preview: the planned feeder is offered first; its trips join the list once the rider says yes
-  const feed = planMode === "metro" && !feederYes && p.options.find((o) => o.time_source === "feeder");
   const isF = (o) => o.time_source === "feeder";
+  // the suggestion: the quickest trip with the most feeder legs (a feeder at both ends beats one)
+  const pickF = () => p.options.filter(isF).sort((x, y) => nF(y) - nF(x) || x.minutes - y.minutes)[0];
+  const feed = planMode === "metro" && !feederYes && pickF();
   if (feed) p.options = p.options.filter((o) => !isF(o));
-  else if (feederYes && planMode === "metro") p.options = [...p.options.filter(isF), ...p.options.filter((o) => !isF(o))];   // chosen: the feeder first
+  else if (feederYes && planMode === "metro") { const f1 = pickF(); p.options = [f1, ...p.options.filter(isF).filter((o) => o !== f1), ...p.options.filter((o) => !isF(o))].filter(Boolean); }   // chosen: the suggested trip first
   const ask = feed ? feederAsk(feed) : "";
   const wireAsk = () => { const y = $("#fd-yes", res); if (y) y.onclick = () => { feederYes = true; renderPlan(p, from, to); res.scrollIntoView({ behavior: "smooth", block: "start" }); }; };
   if (tripLayer && alive(planMap)) { tripShown = -1; placePlanMap(-1); clearRides(tripLayer); planMap.getPane("stops")?.classList.remove("faded"); $("#plan-map-title").textContent = "Tap a stop, a station or any spot"; }
@@ -1809,6 +1819,7 @@ function renderPlan(p, from, to) {
     const where = (l) => isM(l) ? `${esc(l.board)} metro station` : esc(l.board);
     const xfer = (prev, l) => {
       const then = `then wait about ${plural(l.wait, "minute")} (${often(l)})`;
+      if (l.route?.feeder && isM(prev)) return `Leave ${esc(prev.alight)} metro station. The feeder stops at the station gate, about ${plural(l.walk_before || 2, "minute")} from the platform, ${then}.`;
       if (prev.route?.feeder && isM(l)) return `The feeder stops at the station gate. Walk in to the platform, about ${plural(l.walk_before || 3, "minute")}, ${then}.`;
       if (isM(prev) && isM(l) && !l.walk_before) return `Change to the ${esc(l.line_name)} at ${esc(l.board)}, towards ${esc(l.towards)}. Walk about 3 minutes between platforms, ${then}.`;
       if (l.walk_before != null) return isM(prev)
@@ -2334,6 +2345,52 @@ async function pageStop(key) {
 
 /* ---------- feeder bus plan (for planners) ---------- */
 const FEED_COLORS = ["#1F7A8C", "#C2410C", "#7C3AED", "#15803D", "#B45309", "#0E7490", "#BE185D", "#4D7C0F", "#1D4ED8", "#9F1239"];
+/* ---------- feeder buses near you (feeder site): each planned bus where its timetable puts it now ---------- */
+async function pageNear() {
+  view.innerHTML = `<div class="page"><div class="page-head"><div><h1 class="t-title">Feeder buses near you</h1>
+    <p class="t-small muted">Where each feeder bus is right now, and the next one at your nearest stop.</p></div></div>
+    <div class="card chart-card"><div class="map" id="near-map" role="region" aria-label="Map of feeder buses near you"></div>
+      <p class="t-small muted" id="near-note" aria-live="polite">Finding where you are…</p></div>
+    <div id="near-list">${loading}</div>
+    <p class="hp-credit">Positions on the plan's timetable: these buses don't run yet.</p></div>`;
+  const m = makeMap($("#near-map"), { zoom: 14 });
+  if (!m) return;
+  let at = [28.632896, 77.219574], here = true;              // no location: around Rajiv Chowk
+  try { const c = await whereAmI(); at = [c.latitude, c.longitude]; } catch { here = false; }
+  if (!alive(m)) return;
+  L.marker(at, { icon: dotIcon("me"), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(m);
+  const lines = L.featureGroup().addTo(m), buses = L.layerGroup().addTo(m);
+  let first = true, morning = null;                     // morning: when the "weekday morning" view began (its clock runs from 9 am)
+  const load = async () => {
+    const t = morning ? `&at=${(540 + (Date.now() - morning) / 60000).toFixed(2)}` : "";
+    const d = await api(`/api/feeder/near?lat=${at[0].toFixed(3)}&lon=${at[1].toFixed(3)}${t}`).catch(() => null);   // ~100 m is plenty, and no closer
+    if (!alive(m)) return;
+    if (!d) { $("#near-list").innerHTML = `<div class="card"><div class="state"><b class="t-strong">Couldn't load the feeder buses</b><p>Check your connection and try again.</p></div></div>`; return; }
+    const now = toMin(d.now), near = d.routes[0]?.km <= 1;
+    $("#near-note").textContent = `${here ? "" : "Location is off, so this shows the buses around Rajiv Chowk. "}${near ? `${plural(d.routes.length, "feeder route")} within 1 km.` : "No feeder stop within 1 km. The nearest routes:"} ${morning ? `A weekday morning, ${clock(now)}.` : d.running ? `Updated ${clock(now)}.` : "Feeders run 6 am to 10 pm."}`;
+    if (!d.running && !morning) { const b = document.createElement("button"); b.type = "button"; b.className = "link t-small-strong near-morning"; b.textContent = "Show a weekday morning";
+      b.onclick = () => { morning = Date.now(); load(); }; $("#near-note").append(" ", b); }
+    if (first) {                                          // the routes once; the buses on every update
+      d.routes.forEach((r) => {
+        L.polyline(r.line, { color: css("--brand"), tone: "--brand", weight: 3, opacity: 0.75, interactive: false }).addTo(lines);
+        L.polyline(r.line_back, { color: css("--brand"), tone: "--brand", weight: 2, opacity: 0.5, dashArray: "4 6", interactive: false }).addTo(lines);
+        L.marker([r.stop.lat, r.stop.lon], { icon: dotIcon("bg"), keyboard: false }).bindTooltip(`Feeder stop ${r.stop.n}, ${esc(r.route)}`, { direction: "top" }).addTo(lines);
+      });
+      m.fitBounds(L.latLngBounds([at, ...d.routes.map((r) => [r.stop.lat, r.stop.lon])]).pad(0.4), { maxZoom: 16 });
+      first = false;
+    }
+    buses.clearLayers();
+    d.routes.forEach((r) => r.buses.forEach((b) => L.marker([b.lat, b.lon], { icon: L.divIcon({ className: "bus-live", iconSize: null, html: IC.bus }), keyboard: false, zIndexOffset: 800 })
+      .bindTooltip(`${esc(r.route)} to ${esc(b.to)}`, { direction: "top", offset: [0, -12] }).addTo(buses)));
+    const when = (w) => w == null ? "" : w > 60 ? `at ${clock(now + w)}` : w > 0 ? `in ${w} min` : "due now";
+    $("#near-list").innerHTML = d.routes.map((r, i) => `<button type="button" class="card near-row" data-i="${i}">
+      <div class="hp-head">${veh("bus", "hp-veh")}<span><b>${esc(r.route)} to ${esc(r.station)} metro</b><small>Feeder stop ${r.stop.n}, ${metres(r.km * 1000)} from you · ${r.buses.length} ${r.buses.length === 1 ? "bus" : "buses"} on the road</small></span></div>
+      <p class="hp-next"><b class="tnum">${when(r.to_station.wait).replace(/^./, (c) => c.toUpperCase())}</b><span>to ${esc(r.station)} metro · every ${r.to_station.every} min${r.from_station.wait != null ? ` · towards ${esc(r.towards)} ${when(r.from_station.wait)}` : ""}</span></p></button>`).join("");
+    $$(".near-row").forEach((el) => (el.onclick = () => { const r = d.routes[+el.dataset.i]; m.fitBounds(L.latLngBounds([...r.line, ...r.line_back]).pad(0.1)); $("#near-map").scrollIntoView({ behavior: "smooth", block: "nearest" }); }));
+  };
+  await load();
+  const t = setInterval(() => (alive(m) ? load() : clearInterval(t)), 10000);
+}
 async function pagePlanner(params) {
   view.innerHTML = `<div class="page">${loading}</div>`;
   try {
@@ -2354,7 +2411,7 @@ async function pagePlanner(params) {
       </div>
       <div class="card pv-hero"><div><h2 class="t-heading">What riders would see</h2>
         <p class="t-small muted">Open the app as someone at a feeder stop in Paschim Vihar, 4 km from the metro: the next feeder in minutes, its ride to Janak Puri West, and the metro trip it joins. On the plan's timetable: these buses don't run yet.</p></div>
-        <button type="button" class="btn primary" data-try="F-108-3">See it in the app</button></div>
+        <div class="pv-acts"><button type="button" class="btn primary" data-try="F-108-3">See it in the app</button><a class="btn secondary" href="#/near">Feeder buses near me</a></div></div>
       <div class="section-title"><h2 class="t-heading">By station</h2><span class="t-small muted">tap one to see only its feeders</span></div>
       <div class="chips-row fst" id="fstations" role="group" aria-label="Choose a station"><button type="button" class="chip on" data-st="">All ${S.stations} stations</button>${[...served].map((id) => { const r = f.routes.find((x) => x.station_id === id), n = f.routes.filter((x) => x.station_id === id).length;
         return `<button type="button" class="chip" data-st="${id}"><i class="fdot" style="background:${colorOf[id]}"></i>${esc(r.station)} <span class="muted">${n}</span></button>`; }).join("")}</div>
@@ -2441,10 +2498,11 @@ async function pagePlanner(params) {
       if (d && d.wait > 20) { d = await ask("09:00"); when = "&time=09:00&day=weekday"; }   // feeders not running now: show a weekday morning
       b.disabled = false;
       if (!d) return;
-      const to = d.station === "Rajiv Chowk" ? [28.667879, 77.228012, "Kashmere Gate metro station"] : [28.632896, 77.219574, "Rajiv Chowk metro station"];
-      const [near] = closest((await allStops().catch(() => [])).filter((x) => !/metro/i.test(x.name)), L.latLng(d.stop.lat, d.stop.lon), 500, 1);   // a stop named after a station would misread as near the metro
-      const name = near?.[0].name || (await whereIs(d.stop.lat, d.stop.lon).catch(() => null)) || d.towards;   // an ordinary start: the bus stop there
-      location.hash = `#/plan?from=${enc(placeKey(d.stop.lat, d.stop.lon, name))}&to=${enc(placeKey(...to))}&mode=metro&preview=${enc(d.route)}&try=1${when}`;
+      // both ends ordinary places, named after the bus stop there (not one named after a station, which would misread as near the metro)
+      const stops = (await allStops().catch(() => [])).filter((x) => !/metro/i.test(x.name));
+      const named = async (x) => closest(stops, L.latLng(x.lat, x.lon), 500, 1)[0]?.[0].name || (await whereIs(x.lat, x.lon).catch(() => null)) || "Example place";
+      const to = d.to ? [d.to.lat, d.to.lon, await named(d.to)] : [28.632896, 77.219574, "Rajiv Chowk metro station"];   // to: a stop only another feeder reaches
+      location.hash = `#/plan?from=${enc(placeKey(d.stop.lat, d.stop.lon, await named(d.stop)))}&to=${enc(placeKey(...to))}&mode=metro&preview=any&try=1${when}`;
     });
     const want = f.routes.findIndex((r) => r.id === params?.get("r"));      // /feeder-service#/?r=F-108-3: open on that route
     if (want >= 0) { $(`#fstations [data-st="${f.routes[want].station_id}"]`)?.click(); show(want); fitTo(m, L.featureGroup(lines[want])); }
@@ -2563,6 +2621,7 @@ async function pageAbout() {
 const ROUTES_TABLE = [
   [/^\/?$/, "home", (m, p) => FEED ? pagePlanner(p) : pageHome()],     // /feeder-service opens on the feeder plan
   [/^\/plan$/, "plan", (_, p) => pagePlan(p)],
+  [/^\/near$/, "near", () => FEED ? pageNear() : pageHome()],          // feeder site only
   [/^\/best$/, "best", (_, p) => pageBest(p)],
   [/^\/crowd$/, "home", () => pageCrowd()],
   [/^\/load$/, "load", (_, p) => pageLoad(p)],
@@ -2598,7 +2657,7 @@ function render({ quiet = false } = {}) {
 // /feeder-service is a site of its own: its plan and the preview trip, no links into the main app's pages
 if (FEED) {
   document.documentElement.classList.add("feed-site");
-  $(".topbar .nav").innerHTML = `<a href="#/" data-nav="home">Feeder plan</a><a href="/">Seat Signal app</a>`;
+  $(".topbar .nav").innerHTML = `<a href="#/" data-nav="home">Feeder plan</a><a href="#/near" data-nav="near">Near me</a><a href="/">Seat Signal app</a>`;
   $(".brand span:last-child").textContent = "Seat Signal feeders";
 }
 window.addEventListener("hashchange", () => render());

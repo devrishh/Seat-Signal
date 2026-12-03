@@ -887,6 +887,9 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
     far_b = [] if near_b else METRO.near(*cb, METRO_FEED_KM, 4)
     starts = [("walk", sa, ka) for sa, ka in near_a[:2]] + [("bus", sa, bus) for sa, bus in feed_a]
     ends = [("walk", sb, kb) for sb, kb in near_b[:2]] + [("bus", sb, kb) for sb, kb in far_b]
+    fe = FEEDER_RUN.nearest(feeder, cb, "out") if feeder else None          # a feeder out of a station to the far end
+    if fe and fe[0]["station_id"] in METRO.stations:
+        ends.append(("feeder", METRO.stations[fe[0]["station_id"]], fe[0]["id"]))
     for kind_a, sa, xa in starts:
         if kind_a == "walk":
             if kind_a == "walk" and all(k == "walk" for k, _, _ in ends):
@@ -902,6 +905,10 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
             for t in metro_from(sa, sb, t0)[:2]:          # with a bus on the end, the best two ways are plenty
                 if kind_b == "walk":
                     out.append(_assemble(minute, d, first + [("metro", t)], w0, (walk(xb) + STATION_OUT, int(round(xb * 1000, -1)))))
+                elif kind_b == "feeder":
+                    fo = FEEDER_RUN.leg_from(xb, cb, t["arrive"] + STATION_OUT, WALK_MIN_PER_KM, fmt)
+                    if fo:
+                        out.append(_assemble(minute, d, first + [("metro", t), ("bus", fo[1])], w0, (fo[1]["walk_end"], fo[1]["walk_end_m"])))
                 else:
                     bus = _bus_to(station_place(sb), b, t["arrive"] + STATION_OUT, d, eta)
                     if bus:
@@ -924,7 +931,9 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
         sig = lines_of(o)
         # a change just to ride one stop at either end, when the same way without that hop is on the list,
         # isn't another way: it's the same way the long way round
-        if len(ml) > 1 and ((ml[0]["stops"] <= 1 and sig[1:] in have) or (ml[-1]["stops"] <= 1 and sig[:-1] in have)):
+        # (only when that hop is the trip's very end: one stop on to a feeder's station is the way there)
+        if len(ml) > 1 and ((ml[0]["stops"] <= 1 and sig[0] == ml[0]["route"]["number"] and sig[1:] in have)
+                            or (ml[-1]["stops"] <= 1 and sig[-1] == ml[-1]["route"]["number"] and sig[:-1] in have)):
             continue
         # the same lines in the same order is one way, whichever station you walk to or change at
         if sig not in best or o["minutes"] < best[sig]["minutes"]:
@@ -1321,7 +1330,24 @@ def feeder_preview(route: str, time: str | None = None):
     p = FEEDER_RUN.preview(route, minute, stations=[(s["lat"], s["lon"]) for s in METRO.stations.values()], walk_km=METRO_WALK_KM)
     if not p:
         raise HTTPException(404, "No such feeder route")
-    return p | {"now": fmt(minute)}
+    far = FEEDER_RUN.far_out([(s["lat"], s["lon"]) for s in METRO.stations.values()], FEEDER_RUN.routes[route]["station_id"])
+    return p | {"now": fmt(minute), "to": far}          # to: where the example trip goes, a stop only another feeder reaches
+
+
+@app.get("/api/feeder/near")
+def feeder_near(lat: float, lon: float, time: str | None = None, at: float | None = None):
+    """Preview only: feeder routes near a point and where their buses would be now on the plan's timetable
+    (these buses don't run yet). The point is used for this answer only."""
+    if not (28.2 <= lat <= 29.0 and 76.7 <= lon <= 77.6):
+        raise HTTPException(400, "That point is outside Delhi")
+    minute = parse_time(time)
+    if time is None or is_now(minute, DAY[default_day()]):
+        _n = datetime.now(IST); minute = _n.hour * 60 + _n.minute + _n.second / 60
+    if at is not None and 0 <= at < 1440:            # a chosen moment to the second (the "weekday morning" view)
+        minute = at
+    hours = FEEDER_RUN.plan["rules"]["service_hours"] if FEEDER_RUN.plan else [6, 22]
+    return dict(now=fmt(minute), running=hours[0] * 60 <= minute < hours[1] * 60, hours=hours,
+                routes=FEEDER_RUN.near((lat, lon), minute))
 
 
 @app.get("/api/feeder/gtfs")
