@@ -1459,7 +1459,8 @@ input.cs-range::-moz-range-progress { background: transparent; }
 
 /* feeder site (/feeder-service): no tab bar; the feeder question on the plan page */
 .feed-site .tabbar { display: none; }
-.fd-ask { padding: var(--md); margin-bottom: 12px; border: 2px solid var(--c1); }
+.fd-ask { padding: var(--md); margin-bottom: 12px; }
+.fd-tag { margin: 0 0 6px; color: var(--muted); }
 .fd-ask .btn { width: 100%; }
 .fd-ask .hp-head { display: flex; align-items: center; gap: 10px; }
 .fd-ask .hp-veh { width: 54px; height: auto; flex: none; }
@@ -1467,7 +1468,7 @@ input.cs-range::-moz-range-progress { background: transparent; }
 .fd-ask .hp-head b { font-size: 16px; line-height: 21px; }
 .fd-ask .hp-head small { color: var(--muted); font-size: 13px; line-height: 18px; }
 .hp-next { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 10px 0 12px; }
-.hp-next b { font: 700 28px/1.1 Archivo, sans-serif; color: var(--c1); }
+.hp-next b { font: 700 22px/1.1 Archivo, sans-serif; color: var(--c1); }
 .hp-next span { color: var(--muted); font-size: 14px; }
 .pill.feeder { background: color-mix(in srgb, var(--c1) 16%, var(--surface)); color: var(--c1); }
 /* planner: what riders would see, stations, one route's detail; phones keep the table's key columns */

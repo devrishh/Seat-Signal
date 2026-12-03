@@ -1127,7 +1127,7 @@ async function pagePlan(params) {
         </div></div>
         <div id="plan-recent">${recentHTML()}</div>
       </div>
-      <div id="results">${params.get("from") && params.get("to") ? (waiting ? `<div class="card"><div class="state">${IC.metro}<b class="t-strong">An example trip is filled in</b><p>It starts at a stop on the planned feeder ${esc(pv)}, too far to walk to the metro. Tap ${GO_LABEL.metro} to find the trip.</p></div></div>` : loading) : startHint()}</div>
+      <div id="results">${params.get("from") && params.get("to") ? (waiting ? `<div class="card"><div class="state">${IC.metro}<b class="t-strong">An example trip is filled in</b><p>Tap ${GO_LABEL.metro} to find the trip.</p></div></div>` : loading) : startHint()}</div>
     </div></div>`;
   $$("#seg-prefer button").forEach((b) => {
     b.classList.toggle("on", b.dataset.v === state.prefer);
@@ -1761,9 +1761,9 @@ function wirePlanSwitch() {
 }
 // the planned feeder, offered as a question before its trips are shown (preview only)
 const feederAsk = (o) => { const l = o.legs[0];
-  return `<div class="card fd-ask" role="region" aria-label="Feeder bus"><div class="hp-head">${veh("bus", "hp-veh")}<span><b>Take a feeder bus to the metro?</b><small>${esc(l.route.number)} from ${esc(l.board)} to ${esc(l.alight)}</small></span></div>
+  return `<div class="card fd-ask" role="region" aria-label="Suggestion"><p class="fd-tag t-caption">Suggestion</p><div class="hp-head">${veh("bus", "hp-veh")}<span><b>A feeder bus to ${esc(l.alight)}</b><small>${esc(l.route.number)}, from ${esc(l.board)}</small></span></div>
     <p class="hp-next"><b class="tnum">${l.wait ? `In ${l.wait} min` : "Due now"}</b><span>Every ${l.every} min · ${l.minutes} min to the station · you reach ${esc(lastPlan?.destination || "there")} about ${clock(toMin(o.arrive))}</span></p>
-    <button type="button" class="btn primary" id="fd-yes">Take the feeder</button>
+    <button type="button" class="btn secondary" id="fd-yes">See this trip</button>
     <p class="hp-credit">Planned timetable: this bus doesn't run yet.</p></div>`; };
 function renderPlan(p, from, to) {
   const res = $("#results");
@@ -2442,7 +2442,9 @@ async function pagePlanner(params) {
       b.disabled = false;
       if (!d) return;
       const to = d.station === "Rajiv Chowk" ? [28.667879, 77.228012, "Kashmere Gate metro station"] : [28.632896, 77.219574, "Rajiv Chowk metro station"];
-      location.hash = `#/plan?from=${enc(placeKey(d.stop.lat, d.stop.lon, `Feeder stop ${d.stop.n}, ${d.route}`))}&to=${enc(placeKey(...to))}&mode=metro&preview=${enc(d.route)}&try=1${when}`;
+      const [near] = closest((await allStops().catch(() => [])).filter((x) => !/metro/i.test(x.name)), L.latLng(d.stop.lat, d.stop.lon), 500, 1);   // a stop named after a station would misread as near the metro
+      const name = near?.[0].name || (await whereIs(d.stop.lat, d.stop.lon).catch(() => null)) || d.towards;   // an ordinary start: the bus stop there
+      location.hash = `#/plan?from=${enc(placeKey(d.stop.lat, d.stop.lon, name))}&to=${enc(placeKey(...to))}&mode=metro&preview=${enc(d.route)}&try=1${when}`;
     });
     const want = f.routes.findIndex((r) => r.id === params?.get("r"));      // /feeder-service#/?r=F-108-3: open on that route
     if (want >= 0) { $(`#fstations [data-st="${f.routes[want].station_id}"]`)?.click(); show(want); fitTo(m, L.featureGroup(lines[want])); }
