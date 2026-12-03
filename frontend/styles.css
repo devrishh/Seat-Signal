@@ -1347,6 +1347,7 @@ input.cs-range::-moz-range-progress { background: transparent; }
 .home-map-el { position: fixed; left: 0; right: 0; top: var(--hm-top, 64px); bottom: 0; z-index: 0; background: var(--map-bg); }
 .home-map-el .leaflet-bottom { bottom: var(--hm-cover, 50%); transition: bottom 360ms cubic-bezier(.22, .9, .25, 1); }
 .home-aim { position: absolute; left: 0; top: 0; z-index: 640; pointer-events: none; }
+.home-map-el.peek .leaflet-top.leaflet-right { opacity: 0; pointer-events: none; transition: opacity 160ms ease; }
 .home-aim.settle { transition: transform 360ms cubic-bezier(.22, .9, .25, 1); }
 .ad-tip { position: absolute; left: 0; bottom: 36px; transform: translateX(-50%); width: max-content; max-width: min(74vw, 300px); text-align: center; overflow: hidden;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; padding: 7px 14px; border-radius: 18px; background: var(--ink); color: var(--surface); font-size: 14px; line-height: 20px; font-weight: 600;

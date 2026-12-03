@@ -818,6 +818,7 @@ async function pageHome() {
 }
 function homeMap() {
   const sheet = $("#home-sheet"), head = $(".hs-head", sheet), body = $(".hs-body", sheet), mapEl = $("#home-map"), bar = $(".home > .hs-search");
+  const PEEK_DOT = 72, PEEK_STRIP = 100;          // the label is 36 px over the dot and ~34 px tall: its top lands just under the search
   const barBottom = () => (wide() ? 0 : Math.round(bar.getBoundingClientRect().bottom - mapEl.getBoundingClientRect().top) + 10);   // the map starts under the search
   const insets = () => {
     const tb = $(".tabbar"), r = document.documentElement.style;
@@ -838,7 +839,7 @@ function homeMap() {
   function placeAim(anim) {
     const W = mapEl.clientWidth, H = mapEl.clientHeight;
     const nx = W / 2;
-    const ny = wide() ? H / 2 : Math.max(barBottom() + 44, (barBottom() + (y || snaps[1])) / 2);
+    const ny = wide() ? H / 2 : Math.max(barBottom() + PEEK_DOT, (barBottom() + (y || snaps[1])) / 2);   // never so high its name label meets the search
     const dx = nx - ax, dy = ny - ay, first = !ax;
     ax = nx; ay = ny;
     aimEl.classList.toggle("settle", !!anim);
@@ -849,13 +850,15 @@ function homeMap() {
     if (!anim) sheetPan = false;
   }
   // the sheet: under the search, half, a peek, or gone (the whole map; Home brings it back), dragged by its top, flicked on
-  const measure = () => { const H = sheet.offsetHeight; snaps = [barBottom(), Math.round(H * 0.46), Math.max(0, H - head.offsetHeight - 64), H + 8]; };
+  // fully up, the sheet stops short of the search: a strip of map with the place's name just under the search and the dot below it
+  const measure = () => { const H = sheet.offsetHeight; snaps = [barBottom() + PEEK_STRIP, Math.round(H * 0.46), Math.max(0, H - head.offsetHeight - 64), H + 8]; };
   const set = (v, anim) => { y = v; sheet.classList.toggle("settle", !!anim); sheet.style.transform = `translate3d(0, ${v}px, 0)`; };
   function snap(i, anim = true) {
     if (i < 2) unpick();                            // the sheet opened over the card: the card goes
     measure(); at = i;
     set(wide() ? 0 : snaps[i], anim && !still());
     sheet.classList.toggle("gone", !wide() && i === 3);              // hidden: out of the way of taps and screen readers
+    mapEl.classList.toggle("peek", !wide() && i === 0);              // fully up: just the name and the dot, no map buttons
     body.style.paddingBottom = `calc(${wide() ? 0 : snaps[i]}px + var(--xl))`;
     mapEl.style.setProperty("--hm-cover", `${wide() ? 0 : Math.max(0, mapEl.clientHeight - snaps[i] + 6)}px`);
     placeAim(anim && !still());
