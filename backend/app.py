@@ -28,6 +28,7 @@ from .eta import EtaCalc
 from .metro import Metro
 from .live import Live
 from .walk import Walk
+from .feeder import Feeder
 from .travel import Travel
 from .traffic import Traffic
 
@@ -56,6 +57,7 @@ SCHED = {k: (np.array(v["dep"], float), np.array(v["off"], float))
          for k, v in (json.loads(_sp.read_text()) if _sp.exists() else {}).items()}
 _lp = ROOT / "data" / "live_routes.json"
 LIVE = Live(ROOT, json.loads(_lp.read_text()) if _lp.exists() else {})
+FEEDER_RUN = Feeder(ROOT)      # the planned metro feeder buses, run on their own timetable (preview only)
 WALK = Walk(ROOT)          # walking routes by street and footpath (data/walk.npz, OpenStreetMap)
 METRO = Metro(ROOT)        # Delhi Metro: network, quickest trips, crowding by stretch and hour
 ETA = EtaCalc(ROOT)         # Transport Stack ETA Calculator: a second opinion on ride times
@@ -757,6 +759,7 @@ def place_starts(place: tuple, opts: list[dict]) -> list[dict]:
 # DMRC timetable (waits from trains per hour), crowding from DMRC's hourly gate counts.
 METRO_WALK_KM = 1.2         # stations this close (straight line) are walked to
 METRO_FEED_KM = 6.0         # further than that, a direct bus to a station this close
+METRO_FAR_WALK_KM = 3.0     # no station that close and no bus to one: walk to one up to this far
 STATION_IN, STATION_OUT = 3, 2     # minutes from the street to the platform, and back out
 
 
@@ -840,20 +843,24 @@ def _assemble(minute: float, d: int, parts: list, walk0: tuple, walk1: tuple) ->
                 stops=sum(l["stops"] for l in legs), km=round(km, 1), fare=round(fare, 2), wait=waits,
                 ride=sum(l["minutes"] for l in legs), walk_start=walk0[0], walk_start_m=walk0[1],
                 walk_end=walk1[0], walk_end_m=walk1[1], confidence="high",
-                time_source=("eta" if bus_src == {"eta"} else "eta+gps" if "eta" in bus_src else "trips" if bus_src else "timetable"),
+                time_source=("feeder" if "feeder" in bus_src else "eta" if bus_src == {"eta"} else "eta+gps" if "eta" in bus_src else "trips" if bus_src else "timetable"),
                 modes=sorted({l["mode"] for l in legs}), _metro=True, _bus_keys=bus_keys)
 
 
-def metro_options(a, b, minute: float, d: int, eta: dict | None = None) -> list[dict]:
-    """Trips that use the metro between a and b (stops or places), best few."""
+def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: str | None = None,
+                  walk_km: float = METRO_WALK_KM) -> list[dict]:
+    """Trips that use the metro between a and b (stops or places), best few. feeder: a planned feeder route
+    (preview only) that may take you to its station first."""
     if not METRO.on:
         return []
     ca, cb = coords(a), coords(b)
-    if ca is None or cb is None or _hav_km(*ca, *cb) < 2.0:      # a short hop: the metro won't help
+    if ca is None or cb is None:
         return []
+    hop = float(_hav_km(*ca, *cb))
+    on_foot = hop * WALK_MIN_PER_KM if hop < 3 else float("inf")      # a short hop: walking the whole way
     walk = lambda km: max(1, round(km * WALK_MIN_PER_KM))
-    near_a = METRO.near(*ca, METRO_WALK_KM, 3)
-    near_b = METRO.near(*cb, METRO_WALK_KM, 3)
+    near_a = METRO.near(*ca, walk_km, 3)
+    near_b = METRO.near(*cb, walk_km, 3)
     out = []
 
     def metro_from(sa, sb, t0):
@@ -874,6 +881,9 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None) -> list[
     feed_a = [] if near_a else [(sa, bus) for sa, _ in METRO.near(*ca, METRO_FEED_KM, 4)
                                 if (bus := _bus_to(a, station_place(sa), minute, d, eta))]
     feed_a = sorted(feed_a, key=lambda x: x[1]["minutes"])[:3]
+    fl = FEEDER_RUN.leg(feeder, ca, minute, WALK_MIN_PER_KM, fmt) if feeder else None
+    if fl and fl[0] in METRO.stations:
+        feed_a = [(METRO.stations[fl[0]], fl[1])] + feed_a
     far_b = [] if near_b else METRO.near(*cb, METRO_FEED_KM, 4)
     starts = [("walk", sa, ka) for sa, ka in near_a[:2]] + [("bus", sa, bus) for sa, bus in feed_a]
     ends = [("walk", sb, kb) for sb, kb in near_b[:2]] + [("bus", sb, kb) for sb, kb in far_b]
@@ -923,14 +933,18 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None) -> list[
     for o in ranked:                         # a leg we can't say how full it is: say so, don't call it calm
         if any(l["mode"] == "metro" and l.get("crowd") is None for l in o["legs"]):
             o["confidence"] = "low"
+    ranked = [o for o in ranked if o["minutes"] < on_foot]            # never a ride slower than walking there
+    if not ranked and walk_km < METRO_FAR_WALK_KM:                    # nothing: walk further to a station
+        return metro_options(a, b, minute, d, eta, feeder, METRO_FAR_WALK_KM)
     return [o for o in ranked if o["minutes"] <= ranked[0]["minutes"] + 40][:5] if ranked else []
 
 
 @app.get("/api/plan")
 def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="to"),
          time: str | None = None, day: str | None = None, prefer: str = "balanced",
-         start: str | None = None, mode: str = "bus"):
+         start: str | None = None, mode: str = "bus", feeder: str | None = None):
     """from/to: a stop key or a place ("@lat,lon~Name"). start: from a place, use this stop.
+    feeder: preview only, a planned feeder route the metro trips may start with (data/feeder_plan.json).
     mode: "bus" (buses only, the default) or "metro" (trips that use the metro, with buses to and from it).
     counts says how many trips each mode has, for the switch."""
     mode = "metro" if mode == "metro" else "bus"
@@ -956,7 +970,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
                     depart=fmt(minute), walk_m=round(near * 1000, -1),
                     message=f"These stops are about {round(near * 1000, -1):.0f} m apart. It's quicker to walk.")
     cands = candidate_options(a, b)
-    mixed = metro_options(a, b, minute, d)
+    mixed = metro_options(a, b, minute, d, feeder=feeder)
     if not cands and not mixed:
         return dict(origin=place_name(a), destination=place_name(b), options=[], day=day,
                     depart=fmt(minute),
@@ -997,7 +1011,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     traffic = {k: f for k, f in traffic_collect(tfuts).items() if k in ratios}
     ratios_now = {k: v * traffic.get(k, 1.0) for k, v in ratios.items()}
     if ratios_now and mixed:              # bus legs to and from the metro too
-        mixed = metro_options(a, b, minute, d, eta=ratios_now)
+        mixed = metro_options(a, b, minute, d, eta=ratios_now, feeder=feeder)
     if ratios_now:                        # the trips shown, timed with the ETA Calculator's ride times
         opts = [evaluate(o["_key"], minute, d, a, b, live_eta=(lives[o["_key"]] or {}).get("eta"), eta=ratios_now)
                 | {"_key": o["_key"]} for o in opts]
@@ -1081,6 +1095,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
                 starts=starts, best_start=(best_bus["legs"][0]["board_key"] if is_place(a) and best_bus else None),
                 start=a[4] if is_place(a) and len(a) > 4 else None,
                 mode=mode, options=by_mode[mode], by_mode=by_mode, counts=dict(bus=len(opts), metro=len(mixed)),
+                metro_walk_m=(round(near * 1000, -1) if not mixed and near is not None and near < 3 else None),   # walking beats the metro
                 compare=compare, departure_curve=times, tip=tip, traffic=bool(traffic),
                 hidden_low_data=hidden_low_data, only_low_data=only_low_data,
                 note="Crowding from October 2026 e-tickets. Ride times from how long buses really took between "
@@ -1294,6 +1309,19 @@ def feeder_plan():
     if not FEEDER:
         raise HTTPException(503, "The feeder plan is not built")
     return FEEDER
+
+
+@app.get("/api/feeder/preview")
+def feeder_preview(route: str, time: str | None = None):
+    """Preview only: a stop on a planned feeder route whose next bus (on the plan's timetable) is about
+    5 minutes away, with the ride to the station and the line to draw. Nothing here is running yet."""
+    minute = parse_time(time)
+    if time is None or is_now(minute, DAY[default_day()]):
+        _n = datetime.now(IST); minute = _n.hour * 60 + _n.minute
+    p = FEEDER_RUN.preview(route, minute, stations=[(s["lat"], s["lon"]) for s in METRO.stations.values()], walk_km=METRO_WALK_KM)
+    if not p:
+        raise HTTPException(404, "No such feeder route")
+    return p | {"now": fmt(minute)}
 
 
 @app.get("/api/feeder/gtfs")

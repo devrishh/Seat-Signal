@@ -340,7 +340,7 @@ function autocomplete(input, onPick, { gps = false } = {}) {
   };
   const row = (s, i) => {
     const icon = s.kind === "gps" ? IC.locate : s.kind === "map" ? IC.map : s.kind === "place" ? IC.place : s.kind === "station" ? IC.metro : IC.pin;
-    const sub = s.subHTML ?? esc(s.kind ? s.sub : `${plural(s.routes, "route")} · ${inr(s.volume)} trips in October`);
+    const sub = s.subHTML ?? esc(s.kind ? s.sub : plural(s.routes, "route"));
     return `<button type="button" role="option" id="${box.id}-${i}" aria-selected="${i === hl}" tabindex="-1" class="row ${i === hl ? "hl" : ""}${s.kind === "gps" || s.kind === "map" ? " gps" : ""}${s.kind === "station" ? " station" : ""}" data-i="${i}"><span class="pin">${icon}</span><span class="row-main"><b>${esc(s.name)}</b><small>${sub}</small></span></button>`;
   };
   const draw = () => {
@@ -438,6 +438,7 @@ function wireOD(prefix, { from, to, modal = prefix !== "b" } = {}) {
 }
 
 function saveRecent(from, to) {
+  if (previewNow()) return;                     // a preview trip is not one you made
   const list = store.get("ss-recent", []).filter((r) => !(r.from.key === from.key && r.to.key === to.key));
   list.unshift({ from: { key: from.key, name: from.name }, to: { key: to.key, name: to.name } });
   store.set("ss-recent", list.slice(0, 15));
@@ -591,7 +592,7 @@ function stopPopup(s, { pick } = {}) {
     if (pick && pk) $$("button[data-w]", box).forEach((b) => (b.onclick = () => { const map = liveMaps.find((m) => m.getContainer().contains(box)); closeCard(map); pick(b.dataset.w, { key: pk, name: s.name }); }));
     return box;
   }
-  box.innerHTML = `<b>${esc(s.name)}</b>${s.note ? `<small>${esc(s.note)}</small>` : s.routes ? `<small>${plural(s.routes, "route")}${s.volume ? ` · ${inr(s.volume)} trips in October` : ""}</small>` : ""}
+  box.innerHTML = `<b>${esc(s.name)}</b>${s.note ? `<small>${esc(s.note)}</small>` : s.routes ? `<small>${plural(s.routes, "route")}</small>` : ""}
     ${s.lat != null ? takeMe([s.lat, s.lon], s.key ? false : "pin", s.from, "btn primary") : ""}
     ${pick ? `<div class="map-pop-btns"><button type="button" class="btn secondary" data-w="from">Start here</button><button type="button" class="btn primary" data-w="to">Go here</button></div>` : ""}
     ${s.key ? `<p class="map-pop-links">${pick ? "" : `<a href="#/plan?from=${enc(s.key)}">Plan from here</a><a href="#/plan?to=${enc(s.key)}">Plan to here</a>`}<a href="#/stop/${enc(s.key)}">Every bus here</a></p>` : ""}`;
@@ -718,7 +719,7 @@ function fitControl(m, label, fn) {
 const directionsUrl = ([la, lo], from, walk = null) => `https://www.google.com/maps/dir/?api=1&destination=${(+la).toFixed(6)},${(+lo).toFixed(6)}${walk == null ? "" : `&travelmode=${walk ? "walking" : "driving"}`}${from ? `&origin=${(+from[0]).toFixed(6)},${(+from[1]).toFixed(6)}` : ""}`;
 // on foot up to 1 km from where you are (or, before that's known, from the trip's start), by car beyond;
 // with no location at all (null) Google Maps picks the mode itself
-const walkable = (p, from) => { const me = myCoords ? [myCoords.latitude, myCoords.longitude] : from; return me ? L.latLng(me).distanceTo(p) <= 1000 : null; };
+const walkable = (p, from) => { const me = demo ? [demo.stop.lat, demo.stop.lon] : myCoords ? [myCoords.latitude, myCoords.longitude] : from; return me ? L.latLng(me).distanceTo(p) <= 1000 : null; };
 const goUrl = (p, from) => directionsUrl(p, from, walkable(p, from));
 const takeMe = (p, metro, from, cls = "btn secondary") => p ? `<a class="${cls} take-me" href="${goUrl(p, from)}" data-to="${p[0]},${p[1]}"${from ? ` data-from="${from[0]},${from[1]}"` : ""} target="_blank" rel="noopener">${walkable(p, from) ? IC.walk : IC.map}<span>${metro === "pin" ? "Take me there" : metro ? "Take me to the station" : "Take me to the stop"}</span></a>` : "";
 const mapKey = (extra = "") => `<div class="map-key t-caption">${LEVELS.map((l) => `<span><i style="background:${css(FILL[l])}"></i>${l}</span>`).join("")}${extra}</div>`;
@@ -760,15 +761,19 @@ function tripsHTML() {
   }).join("") + more;
 }
 let homeUI = null;                               // the sheet on screen, for the tour
-async function pageHome() {
+async function pageHome(params) {
+  const pv = previewOf(params);
+  if (pv) demo = await api(`/api/feeder/preview?route=${pv}`).catch(() => null);      // fresh each time: the next bus moves on
   const n = nowIST();
   const greet = n.minute < 720 ? "Good morning" : n.minute < 1020 ? "Good afternoon" : "Good evening";
   const tiles = [["#/plan", "route", "Plan a trip", "Bus or metro, with how full each ride is"], ["#/load", "map", "Crowding map", "Every route, stretch by stretch"],
     ["#/routes?mode=metro", "metro", "Metro lines", "How full each line is now"], ["#/routes", "bus", "Find a route", "Any bus route and its live buses"],
-    ["#/best", "clock", "Best time to travel", "The calmest time for your trip"], ["#/stops", "stop", "Stops and stations", "Every bus at a stop, every train at a station"]];
+    ["#/best", "clock", "Best time to travel", "The calmest time for your trip"], ["#/stops", "stop", "Stops and stations", "Every bus at a stop, every train at a station"],
+    ["#/?preview=F-108-3", "bus", "Metro feeder buses", "Preview: the planned 500 feeders, as riders would use them"]];
   document.documentElement.classList.add("home-map");
   // the search: one glass bar with the mic in it, floating over the map on phones (outside the sheet, which moves)
-  view.innerHTML = `<div class="home"><div class="home-map-el" id="home-map" role="region" aria-label="Map around you"></div>
+  view.innerHTML = `<div class="home${demo ? " previewing" : ""}"><div class="home-map-el" id="home-map" role="region" aria-label="Map around you"></div>
+    ${demo ? `<div class="pv-bar" role="note"><b>Preview</b><span>How it would work once the 500 feeder buses run. Not running yet.</span><a href="#/" class="pv-exit">Exit</a></div>` : ""}
     <div class="hs-search glass"><span class="glass-warp" aria-hidden="true"></span>
       <a class="hs-pill" id="home-go" href="#/plan?focus=to" draggable="false">${IC.search}<span>Where are you going?</span></a>
       <button type="button" class="hs-speak" id="home-speak" aria-label="Speak" title="Speak" hidden>${IC.mic}</button>
@@ -809,7 +814,7 @@ async function pageHome() {
   homePulse(greet);
 }
 function homeMap() {
-  const sheet = $("#home-sheet"), head = $(".hs-head", sheet), body = $(".hs-body", sheet), mapEl = $("#home-map"), bar = $(".home > .hs-search");
+  const sheet = $("#home-sheet"), head = $(".hs-head", sheet), body = $(".hs-body", sheet), mapEl = $("#home-map"), bar = $(".home > .pv-bar") || $(".home > .hs-search");   // the preview note sits under the search
   const barBottom = () => (wide() ? 0 : Math.round(bar.getBoundingClientRect().bottom - mapEl.getBoundingClientRect().top) + 10);   // the map starts under the search
   const insets = () => {
     const tb = $(".tabbar"), r = document.documentElement.style;
@@ -825,7 +830,7 @@ function homeMap() {
   const aimEl = $(".home-aim", mapEl), dot = $(".ad", aimEl), tip = $("#home-tip"), go = $("#home-go");
   let ax = 0, ay = 0, y = 0, at = 1, snaps = [0, 0, 0, 0], sheetPan = false, look = 0;
   let pickCard = null, walk = null, floats = null;                // the card of a tapped bus or metro, and the walk line to it
-  const unpick = () => { if (pickCard) $("#home-tip")?.classList.remove("hide"); pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; };
+  const unpick = () => { if (pickCard) { $("#home-tip")?.classList.remove("hide"); $(".home-aim")?.classList.remove("off"); } pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; };
   const aimAt = () => m.containerPointToLatLng([ax, ay]);
   function placeAim(anim) {
     const W = mapEl.clientWidth, H = mapEl.clientHeight;
@@ -926,6 +931,49 @@ function homeMap() {
   }
   go.onclick = () => { go.href = goHref(); };
   // a bus or metro tapped: a card with what runs there, how far it is, and a walking line to it (your start stays put)
+  const placeCard = (card) => {
+    if (wide()) return mapEl.appendChild(card);
+    // phones: lower the sheet and lay the card over it, just above the tab bar, so the map stays clear
+    if (at < 2) snap(2);
+    const bar = $(".tabbar"); card.style.bottom = `${(bar ? innerHeight - bar.getBoundingClientRect().top : 0) + 10}px`;
+    card.classList.add("on-sheet"); mapEl.parentElement.appendChild(card);
+  };
+  // preview: the planned feeder from the stop you stand at, its next bus on the plan's timetable, and its way to the metro
+  const showFeeder = () => {
+    if (!demo || !alive(m)) return;
+    const note = $(".home > .pv-bar");
+    if (note && wide()) { mapEl.appendChild(note); L.DomEvent.disableClickPropagation(note); }   // wide: the note sits on the map
+    unpick();
+    const d = demo, card = pickCard = document.createElement("div"), at0 = toMin(d.now) + d.wait;
+    const plan = `#/plan?from=${enc(placeKey(d.stop.lat, d.stop.lon, `Feeder stop ${d.stop.n}, ${d.route}`))}&to=${enc(placeKey(28.632896, 77.219574, "Rajiv Chowk metro station"))}&mode=metro&preview=${d.route}`;
+    card.className = "home-pick hp-feeder"; card.setAttribute("role", "region"); card.setAttribute("aria-label", `Feeder ${d.route}`);
+    card.innerHTML = `<button type="button" class="map-dock-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div class="hp-head">${veh("bus", "hp-veh")}<span><b>Feeder ${esc(d.route)}</b><small class="hp-sub">To ${esc(d.station)} metro · stop ${d.stop.n} of ${d.stop.of} · ${d.km_left} km</small></span></div>
+      <p class="hp-next"><b class="tnum">${d.wait <= 30 ? `In ${d.wait} min` : `First bus at ${clock(at0)}`}</b><span>Every ${d.every} min · ${d.ride} min to the station</span></p>
+      <div class="hp-btns"><a class="btn primary" href="${plan}">Plan a metro trip from here</a><a class="btn secondary" href="#/planner?r=${enc(d.route)}">About this feeder</a></div>
+      <p class="hp-credit">Planned timetable, not live: every ${d.every_peak} min at peak (7 to 11 am, 5 to 9 pm), every ${d.every_offpeak} min otherwise, 6 am to 10 pm.</p>`;
+    L.DomEvent.disableClickPropagation(card); L.DomEvent.disableScrollPropagation(card);
+    $(".map-dock-x", card).onclick = unpick;
+    $("#home-tip")?.classList.add("hide");
+    const end = d.line[d.line.length - 1];
+    walk = L.layerGroup([L.polyline(d.line, { color: "#FFFFFF", weight: 10, opacity: 0.95, lineCap: "round", lineJoin: "round", interactive: false }),
+      L.polyline(d.line, { color: "#15803D", weight: 6, lineCap: "round", lineJoin: "round", interactive: false }),
+      L.marker(end, { icon: L.divIcon({ className: "pv-stn", iconSize: null, html: `<span>${IC.metro}<b>${esc(d.station)}</b></span>` }), keyboard: false, interactive: false }),
+      L.marker([d.stop.lat, d.stop.lon], { icon: dotIcon("me"), interactive: false, keyboard: false, zIndexOffset: 900 })]).addTo(m);
+    placeCard(card);
+    if (wide()) {                                   // the map can run past the window: keep the card in sight
+      const seenH = Math.min(mapEl.clientHeight, innerHeight - mapEl.getBoundingClientRect().top);
+      Object.assign(card.style, { top: `${Math.max(64, seenH - card.offsetHeight - 16)}px`, bottom: "auto" });
+    }
+    // the whole ride in the map you can see, between the search and the card; the "you" dot marks the stop meanwhile
+    aimEl.classList.add("off");
+    setTimeout(() => {                              // once the sheet has settled
+      if (pickCard !== card || !alive(m)) return;
+      const top = wide() ? 84 : barBottom() + 36, bottom = mapEl.getBoundingClientRect().bottom - card.getBoundingClientRect().top + 30;
+      sheetPan = true;
+      m.fitBounds(L.latLngBounds(d.line), { paddingTopLeft: [48, top], paddingBottomRight: [48, Math.max(40, bottom)], maxZoom: 16, animate: false });
+    }, 420);
+  };
   const showStop = async (s) => {
     unpick();
     const metro = !!s.station, here = aimAt(), d = m.distance(here, [s.lat, s.lon]);
@@ -946,12 +994,7 @@ function homeMap() {
       $(".hp-sub", card).textContent = `${metro ? "Metro station" : "Bus stop"} · ${metres(w.metres)} · ${w.minutes} min walk`;
       if (w.source === "osm") card.insertAdjacentHTML("beforeend", `<p class="hp-credit">Walking route © OpenStreetMap contributors</p>`);   // Google's sits on the map already
     }).catch(() => {});
-    if (wide()) mapEl.appendChild(card);
-    else {                                          // phones: lower the sheet and lay the card over it, just above the tab bar, so the map stays clear
-      if (at < 2) snap(2);
-      const bar = $(".tabbar"); card.style.bottom = `${(bar ? innerHeight - bar.getBoundingClientRect().top : 0) + 10}px`;
-      card.classList.add("on-sheet"); mapEl.parentElement.appendChild(card);
-    }
+    placeCard(card);
     if (metro) return;
     const r = await api(`/api/stop/${enc(s.key)}`).catch(() => null);
     if (pickCard !== card) return;
@@ -993,10 +1036,11 @@ function homeMap() {
   const locate = () => {
     if (!alive(m)) return;
     say("Trying to find where you are…");
+    if (demo) return showFeeder();                 // preview: the feeder card frames the map itself
     whereAmI().then((c) => alive(m) && flyHere(c), () => alive(m) && say("Move the map to choose where you are"));
   };
   // a first visit opens the tour: ask for the location once it's over, not on top of it
-  if (store.get("ss-tour-done", false)) locate();
+  if (demo || store.get("ss-tour-done", false)) locate();
   else { say("Move the map to choose where you are"); addEventListener("ss-tour-end", locate, { once: true }); }
 
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition, speak = $("#home-speak");
@@ -1250,15 +1294,23 @@ const metres = (d) => (d < 950 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).
 let myFix = null;                                // one location fix per visit, so Home and the picker don't ask twice
 /* "350 m from you" under the centre mark, once your location is known (never asks for it); hidden when it's on you */
 let myCoords = null;                             // your location once known, for farOff
+/* Preview (#/?preview=F-108-3): how the app would work once the planned feeder buses run. A stop on that route
+   stands in for where you are; the real location (myFix, myCoords) is never touched, so leaving the preview
+   leaves nothing behind. Nothing in a preview is live: the times are the plan's own timetable. */
+let demo = null;
+const demoFix = () => demo && { latitude: demo.stop.lat, longitude: demo.stop.lon };
+const previewOf = (p) => { const v = p?.get?.("preview"); return v && /^F-\d{3}-\d$/.test(v) ? v : null; };
+const previewNow = () => previewOf(new URLSearchParams(location.hash.split("?")[1] || ""));
 const farOff = (at) => !!myCoords && L.latLng(myCoords.latitude, myCoords.longitude).distanceTo(at) >= 40;
 function showFar(el, at) {
   if (!el) return;
-  if (!myFix) { el.hidden = true; return; }
-  myFix.then((c) => { myCoords = c; const d = L.latLng(c.latitude, c.longitude).distanceTo(at); el.textContent = `${metres(d)} from you`; el.hidden = d < 40; }).catch(() => (el.hidden = true));
+  const fix = demo ? Promise.resolve(demoFix()) : myFix;
+  if (!fix) { el.hidden = true; return; }
+  fix.then((c) => { if (!demo) myCoords = c; const d = L.latLng(c.latitude, c.longitude).distanceTo(at); el.textContent = `${metres(d)} from you`; el.hidden = d < 40; }).catch(() => (el.hidden = true));
 }
 // your location may arrive after the page drew the button: decide walking or not again at the tap
 document.addEventListener("click", (e) => { const a = e.target.closest?.("a.take-me[data-to]"); if (a) a.href = goUrl(a.dataset.to.split(",").map(Number), a.dataset.from?.split(",").map(Number)); }, true);
-const whereAmI = (fresh) => (!fresh && myFix) || (myFix = myLocation().then((c) => (myCoords = c)).catch((e) => { myFix = null; throw e; }));
+const whereAmI = (fresh) => demo ? Promise.resolve(demoFix()) : (!fresh && myFix) || (myFix = myLocation().then((c) => (myCoords = c)).catch((e) => { myFix = null; throw e; }));
 function locateButton(m, onFix, onFail) {
   new (L.Control.extend({ onAdd() {
     const b = L.DomUtil.create("button", "map-round glass"); b.type = "button"; b.title = "Show where I am"; b.setAttribute("aria-label", "Show where I am");
@@ -1629,7 +1681,7 @@ async function runPlan(from, to) {
   gos.forEach((b) => { b.disabled = true; b.innerHTML = `<span class="spinner"></span><span>${planMode === "metro" ? "Finding metro" : "Finding buses"}</span>`; });
   try {
     const start = new URLSearchParams(location.hash.split("?")[1] || "").get("start");
-    const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}&mode=${planMode}${start && isPlace(from) && planMode === "bus" ? `&start=${enc(start)}` : ""}`);
+    const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}&mode=${planMode}${start && isPlace(from) && planMode === "bus" ? `&start=${enc(start)}` : ""}${previewNow() && planMode === "metro" ? `&feeder=${previewNow()}` : ""}`);
     renderPlan(p, from, to);
     wireStarts(p);
   } catch (e) { res.innerHTML = errorBox(e.message); }
@@ -1756,6 +1808,9 @@ function renderPlan(p, from, to) {
     const other = planMode === "metro" ? "bus" : "metro", alt = p.counts?.[other];
     res.innerHTML = p.walk_m
       ? `<div class="card"><div class="state">${IC.walk}<b class="t-strong">Walk instead</b><p>${esc(p.origin)} and ${esc(p.destination)} are about ${p.walk_m} m apart. It's quicker to walk than to wait for a bus.</p></div></div>`
+      : planMode === "metro" && p.metro_walk_m
+      ? `${p.by_mode ? planSwitch(p) : ""}<div class="card"><div class="state">${IC.walk}<b class="t-strong">Walk instead</b><p>${esc(p.origin)} and ${esc(p.destination)} are about ${metres(p.metro_walk_m)} apart, around ${plural(Math.max(1, Math.round(p.metro_walk_m / 1000 * 1.25 / 4.5 * 60)), "minute")} on foot. That's quicker than going into the metro.</p>
+        ${p.counts?.bus ? `<button type="button" class="btn secondary" data-pmode="bus">See ${plural(p.counts.bus, "bus trip")}</button>` : ""}</div></div>`
       : `${p.by_mode ? planSwitch(p) : ""}<div class="card"><div class="state">${IC.search.replace("<svg", '<svg style="stroke:var(--muted)"')}<b class="t-strong">${planMode === "metro" ? "No metro trip found" : "No buses found"}</b>
         <p>${planMode === "metro" ? "No metro station is close enough to both ends of this trip, even with a bus to the station." : "We couldn't find a direct bus or a trip with one change between these stops in the October ticket data."}</p>
         ${alt ? `<button type="button" class="btn secondary" data-pmode="${other}">${other === "metro" ? `See ${plural(alt, "metro trip")}` : `See ${plural(alt, "bus trip")}`}</button>` : ""}</div></div>`;
@@ -1765,6 +1820,7 @@ function renderPlan(p, from, to) {
   const cards = p.options.map((o, i) => {
     const tags = (o.live ? `<span class="pill live">Live: bus ${o.live.stops_away ? `due in ${plural(o.live.eta, "minute")}` : "at the stop"}</span>` : "") + o.tags.map((t) => `<span class="pill brand">${t === "Fastest" ? "Arrives first" : t}</span>`).join("") + (o.confidence === "low" ? `<span class="pill warn">Limited data</span>` : "")
       + (o.time_source === "estimate" ? `<span class="pill warn">Time estimated</span>` : "")
+      + (o.time_source === "feeder" ? `<span class="pill feeder">Planned feeder · preview</span>` : "")
       + (lateOf(o) === "last" ? `<span class="pill warn">Last trains</span>` : lateOf(o) === "near" ? `<span class="pill warn">Late evening</span>` : "")
       + (o.traffic_min >= 2 ? `<span class="pill warn">Traffic +${o.traffic_min} min</span>` : o.traffic_min <= -2 ? `<span class="pill ok">Clear roads −${-o.traffic_min} min</span>` : "");
     const isM = (l) => l.mode === "metro";
@@ -1774,24 +1830,26 @@ function renderPlan(p, from, to) {
     const trainEvery = (l) => l.every ? `a train every ${l.every} minutes` : "trains run less often now";
     const often = (l) => isM(l) ? trainEvery(l) : every(l);
     const waitText = (l) => isM(l) ? `Wait about ${plural(l.wait, "minute")} (${trainEvery(l)})`
-      : l.wait_source === "live" ? (l.wait ? `Bus due in about ${plural(l.wait, "minute")} (live)` : "Bus at the stop now (live)") : `Wait about ${plural(l.wait, "minute")} (${every(l)})`;
+      : l.wait_source === "live" ? (l.wait ? `Bus due in about ${plural(l.wait, "minute")} (live)` : "Bus at the stop now (live)")
+      : l.route.feeder ? (l.wait ? `Feeder in about ${plural(l.wait, "minute")} (${every(l)})` : `Feeder due now (${every(l)})`) : `Wait about ${plural(l.wait, "minute")} (${every(l)})`;
     const where = (l) => isM(l) ? `${esc(l.board)} metro station` : esc(l.board);
     const xfer = (prev, l) => {
       const then = `then wait about ${plural(l.wait, "minute")} (${often(l)})`;
+      if (prev.route?.feeder && isM(l)) return `The feeder stops at the station gate. Walk in to the platform, about ${plural(l.walk_before || 3, "minute")}, ${then}.`;
       if (isM(prev) && isM(l) && !l.walk_before) return `Change to the ${esc(l.line_name)} at ${esc(l.board)}, towards ${esc(l.towards)}. Walk about 3 minutes between platforms, ${then}.`;
       if (l.walk_before != null) return isM(prev)
         ? `Leave ${esc(prev.alight)} metro station and walk about ${plural(l.walk_before, "minute")}${l.walk_before_m ? ` (${l.walk_before_m} m)` : ""} to ${where(l)}, ${then}.`
         : `Get off at ${esc(prev.alight)} and walk about ${plural(l.walk_before, "minute")}${l.walk_before_m ? ` (${l.walk_before_m} m)` : ""} to ${where(l)}, ${then}.`;
       return prev.alight === l.board ? `Change buses at ${esc(l.board)}. Walk about 3 minutes, ${then}.` : `Get off at ${esc(prev.alight)} and walk to ${esc(l.board)}, about 3 minutes, ${then}.`;
     };
-    const lvText = (l) => l.level ? `${l.level.toLowerCase()}${l.seat_chance != null ? `, seat chance ${l.seat_chance}%` : ""}` : "crowding not known";
-    const legs = (o.walk_start ? `<div class="xfer">${IC.walk}Walk about ${plural(o.walk_start, "minute")} (${o.walk_start_m} m) to ${where(o.legs[0])}.</div>` : "")
+    const lvText = (l) => l.level ? `${l.level.toLowerCase()}${l.seat_chance != null ? `, seat chance ${l.seat_chance}%` : ""}` : l.route.feeder ? "new route, no crowd data yet" : "crowding not known";
+    const legs = (o.walk_start ? `<div class="xfer">${IC.walk}Walk about ${plural(o.walk_start, "minute")}${o.walk_start_m ? ` (${o.walk_start_m} m)` : ""} to ${where(o.legs[0])}.</div>` : "")
       + o.legs.map((l, n) => `${n ? `<div class="xfer">${IC.walk}${xfer(o.legs[n - 1], l)}</div>` : ""}
       <div class="leg"><div class="leg-head">${badge(l)}<span><b>${esc(l.board)} to ${esc(l.alight)}</b>
       <small>${n ? "" : `${waitText(l)}, then `}${clock(toMin(l.depart))} to ${clock(toMin(l.arrive))}${isM(l) ? ` · towards ${esc(l.towards)}` : ""} · ${plural(l.stops, isM(l) ? "station" : "stop")}${l.fare != null ? ` · ${rupees(l.fare)}` : ""} · ${lvText(l)}</small></span></div>
       ${stopsList(l.stop_names, l.profile, null, null, l.misplaced || [], l.mode === "metro" ? l.color : null)}</div>`).join("")
       + (o.end_gap_km ? `<div class="xfer">${IC.alert}From ${esc(o.legs[o.legs.length - 1].alight)} it's about ${o.end_gap_km} km to ${esc(p.destination)}. No DTC bus in our data covers that last stretch.</div>`
-        : o.walk_end ? `<div class="xfer">${IC.walk}Walk about ${plural(o.walk_end, "minute")} (${o.walk_end_m} m) to ${esc(p.destination)}.</div>` : "") + stopsKey();
+        : o.walk_end ? `<div class="xfer">${IC.walk}Walk about ${plural(o.walk_end, "minute")}${o.walk_end_m ? ` (${o.walk_end_m} m)` : ""} to ${esc(p.destination)}.</div>` : "") + stopsKey();
     return `<article class="card opt ${o.tags.includes("Best overall") ? "best" : ""} ${i === 0 ? "open" : ""}">
       ${tags ? `<div class="opt-tags">${tags}</div>` : ""}
       <div class="opt-head"><div><p class="t-title tnum">${rideMin(o)} min <span class="ride-on">${rideWord(o)}</span></p><p class="t-small muted">${extraText(o)}</p></div><div class="opt-chain">${chain}</div></div>
@@ -1802,16 +1860,17 @@ function renderPlan(p, from, to) {
         : "No bus seen coming yet"}</b></div>` : ""}
       ${isM(o.legs[0])
         ? `<div class="kv"><span>Train at ${esc(o.legs[0].board)}</span><b class="tnum">about ${clock(toMin(o.legs[0].depart))}<small class="kv-sub">from the DMRC timetable</small></b></div>`
-        : `<div class="kv"><span>Bus at ${esc(o.legs[0].board)}</span><b class="tnum">${o.legs[0].wait_source === "live" ? "" : "about "}${clock(toMin(o.legs[0].depart))}<small class="kv-sub">${o.legs[0].wait_source === "live" ? "from the live feed" : `${o.legs[0].wait ? `in about ${plural(o.legs[0].wait, "minute")}, ` : ""}from the timetable`}</small></b></div>`}
-      ${takeMe(o.legs[0].shape?.stops?.[0], o.legs[0].mode === "metro", p.origin_point, "btn secondary take-me-row")}
+        : `<div class="kv"><span>${o.legs[0].route.feeder ? "Feeder" : "Bus"} at ${esc(o.legs[0].board)}</span><b class="tnum">${o.legs[0].wait_source === "live" ? "" : "about "}${clock(toMin(o.legs[0].depart))}<small class="kv-sub">${o.legs[0].wait_source === "live" ? "from the live feed" : `${o.legs[0].wait ? `in about ${plural(o.legs[0].wait, "minute")}, ` : ""}${o.legs[0].route.feeder ? "from the planned feeder timetable" : "from the timetable"}`}</small></b></div>`}
+      ${o.legs[0].route.feeder ? "" : takeMe(o.legs[0].shape?.stops?.[0], o.legs[0].mode === "metro", p.origin_point, "btn secondary take-me-row")}
       ${lateNote(o, p.counts?.bus > 0)}
       <div class="kv"><span>How often it comes</span><b>${often(o.legs[0]).replace(/^a /, "A ").replace(/^few/, "Few").replace(/^timetable/, "Timetable").replace(/^trains/, "Trains")}</b></div>
       <div class="kv"><span>You reach ${esc(o.end_gap_km ? o.legs[o.legs.length - 1].alight : p.destination)}</span><b class="tnum">about ${clock(toMin(o.arrive))}<small class="kv-sub">${o.legs.every(isM) ? "metro times from the DMRC timetable"
+        : o.time_source === "feeder" ? "feeder ride from the plan's timetable, metro from the DMRC timetable"
         : (o.time_source === "eta" ? "bus ride time from Transport Stack ETA" : o.time_source === "eta+gps" ? "bus ride times from Transport Stack ETA, one part from bus GPS" : "Transport Stack ETA didn't answer; bus ride time from bus GPS").replace(/^bus ride/, anyM ? "bus ride" : "ride").replace("; bus ride", anyM ? "; bus ride" : "; ride") + (anyM ? ", metro from the DMRC timetable" : "")}</small>${trafficLine(o)}</b></div>
       ${o.fare != null ? `<div class="kv"><span>Fare per person${anyM ? "" : ", e-ticket"}${o.legs.length > 1 && o.legs.filter((l) => l.fare != null).length > 1 ? `<br><small class="t-caption">${anyM ? "bus e-ticket and metro ticket" : "one ticket per bus"}: ${o.legs.filter((l) => l.fare != null).map((l) => rupees(l.fare)).join(" + ")}</small>` : ""}${o.legs.some((l) => !isM(l)) ? `<br><small class="t-caption">${anyM ? "Buses free for women with a Pink pass" : "Free for women with a Pink pass"}</small>` : ""}</span><b class="tnum">${rupees(o.fare)}</b></div>` : ""}
       ${o.km != null ? `<div class="kv"><span>${anyM ? "Distance" : "Distance by bus"}</span><b class="tnum">${o.km} km</b></div>` : ""}
       <div class="kv"><span>Crowding</span>${pill(o.level)}</div>
-      <div class="kv"><span>Chance of a seat when you board</span><b class="tnum">${o.seat_chance}%</b></div>
+      <div class="kv"><span>Chance of a seat when you board</span><b class="tnum">${o.legs[0].route.feeder ? "Not known yet (new route)" : `${o.seat_chance}%`}</b></div>
       <div class="opt-map-slot"></div>
       <div class="opt-actions"><button class="btn quiet t-small-strong opt-toggle" aria-expanded="${i === 0}">${i === 0 ? "Hide stops" : "Show stops"}</button><button type="button" class="btn quiet t-small-strong show-map">Show on map</button></div>
       <div class="legs">${legs}</div></article>`;
@@ -2052,7 +2111,7 @@ async function pageRoutes(params) {
     try {
       const rs = await api(`/api/routes?q=${enc(inp.value)}&${q()}`);
       $("#route-list").innerHTML = rs.length ? rs.map((r) => `<a class="row" href="#/route/${enc(r.id)}" style="text-decoration:none;color:inherit">${plate(r)}
-        <span class="row-main"><b>${esc(r.origin)} to ${esc(r.towards)}</b><small>${isLongRoute(r.number) ? `${esc(routeName(r.number))} · ` : ""}${plural(r.stops, "stop")} · ${inr(r.tickets)} e-tickets${r.low_data ? " · limited data" : ""}</small></span>
+        <span class="row-main"><b>${esc(r.origin)} to ${esc(r.towards)}</b><small>${isLongRoute(r.number) ? `${esc(routeName(r.number))} · ` : ""}${plural(r.stops, "stop")}${r.low_data ? " · limited data" : ""}</small></span>
         <span class="row-value">${pill(r.level)}</span>${chev}</a>`).join("")
         : `<div class="empty-hint">No route starts with "${esc(inp.value)}". Check the number on the front of the bus.</div>`;
     } catch (e) { $("#route-list").innerHTML = errorBox(e.message); }
@@ -2189,7 +2248,7 @@ async function pageRoute(id) {
     view.innerHTML = `<div class="page">
       <div class="page-head">${backBtn("#/routes")}<div><p class="crumb">Route ${esc(r.route.number)} ${dir}</p></div></div>
       <div class="rd-head">${plate(r.route, "lg")}<div><h1 class="t-heading">Towards ${esc(r.route.towards)}${hallmark(r.route)}</h1>
-        <p class="t-small muted">From ${esc(r.stops[0].name)} · ${plural(r.stops.length, "stop")} · ${inr(r.tickets)} e-tickets in October</p></div></div>
+        <p class="t-small muted">From ${esc(r.stops[0].name)} · ${plural(r.stops.length, "stop")}</p></div></div>
       <div class="two-col"><div>
         <p class="t-small-strong muted">Crowding at ${clock(toMin(r.slot))}, ${DAYS[state.day].toLowerCase()}</p>
         <div class="figure">${crowdFig(r.level)}</div>
@@ -2257,7 +2316,7 @@ async function pageStops() {
       const mrows = ms.map((s) => `<a class="row" href="#/station/${enc(s.key)}" style="text-decoration:none;color:inherit"><span class="pin metro">${IC.metro}</span>
         <span class="row-main"><b>${esc(s.name)}</b><small>Metro · ${s.line_names.map(esc).join(", ")}</small></span>${chev}</a>`).join("");
       const brows = rs.map((s) => `<a class="row" href="#/stop/${enc(s.key)}" style="text-decoration:none;color:inherit"><span class="pin">${IC.pin}</span>
-        <span class="row-main"><b>${esc(s.name)}</b><small>${plural(s.routes, "route")} · ${inr(s.volume)} trips in October</small></span>${chev}</a>`).join("");
+        <span class="row-main"><b>${esc(s.name)}</b><small>${plural(s.routes, "route")}</small></span>${chev}</a>`).join("");
       $("#stop-list").innerHTML = mrows + brows || `<div class="empty-hint">No stop or station by that name. Try part of it, such as "Saket".</div>`;
     } catch (e) { $("#stop-list").innerHTML = errorBox(e.message); }
   };
@@ -2272,7 +2331,7 @@ async function pageStop(key) {
     const heat = s.hourly.slice(10, 46), now = Math.floor(state.minute / 30) - 10;
     view.innerHTML = `<div class="page">
       <div class="page-head">${backBtn("#/stops")}<div><p class="crumb">Stop</p></div></div>
-      <div><h1 class="t-title">${esc(s.name)}</h1><p class="t-small muted">${plural(s.route_count, "route direction")} · ${inr(s.volume)} trips started or ended here in October</p>${s.lat != null ? takeMe([s.lat, s.lon], false, null, "btn secondary take-me-head") : ""}</div>
+      <div><h1 class="t-title">${esc(s.name)}</h1><p class="t-small muted">${plural(s.route_count, "route direction")}</p>${s.lat != null ? takeMe([s.lat, s.lon], false, null, "btn secondary take-me-head") : ""}</div>
       <div class="chips-row"><a class="chip" href="#/plan?from=${enc(s.key)}">Plan a trip from here</a><a class="chip" href="#/plan?to=${enc(s.key)}">Plan a trip to here</a></div>
       <div class="two-col"><div>
         <div class="card list-card"><div class="kv"><span>Buses usually calmest here</span><b class="tnum">${clock(toMin(s.best_time))}</b></div><div class="kv"><span>Buses usually busiest here</span><b class="tnum">${clock(toMin(s.worst_time))}</b></div></div>
@@ -2291,7 +2350,7 @@ async function pageStop(key) {
     if (m) {
       stopsLayer(m).catch(() => {}); stationsLayer(m).catch(() => {});
       L.marker([s.lat, s.lon], { icon: vehPin("bus"), keyboard: false, zIndexOffset: 1000 }).bindTooltip(esc(s.name), { permanent: true, direction: "top", className: "map-label" })
-        .on("click", (e) => openCard(m, stopPopup({ key: s.key, name: s.name, routes: s.route_count, volume: s.volume, lat: s.lat, lon: s.lon }), e.target)).addTo(m);
+        .on("click", (e) => openCard(m, stopPopup({ key: s.key, name: s.name, routes: s.route_count, lat: s.lat, lon: s.lon }), e.target)).addTo(m);
       spin3d();
       fitControl(m, "Back to this stop", () => m.setView([s.lat, s.lon], 15.5));
     }
@@ -2300,7 +2359,7 @@ async function pageStop(key) {
 
 /* ---------- feeder bus plan (for planners) ---------- */
 const FEED_COLORS = ["#1F7A8C", "#C2410C", "#7C3AED", "#15803D", "#B45309", "#0E7490", "#BE185D", "#4D7C0F", "#1D4ED8", "#9F1239"];
-async function pagePlanner() {
+async function pagePlanner(params) {
   view.innerHTML = `<div class="page">${loading}</div>`;
   try {
     const f = await api("/api/feeder"), S = f.summary, R = f.rules;
@@ -2318,6 +2377,12 @@ async function pagePlanner() {
         <div class="card kpi"><b class="tnum">${inr(S.buildings_newly_served)}</b><span>buildings newly within ${R.walk_m} m of a stop</span></div>
         <div class="card kpi"><b class="tnum">${S.all_rules_met ? "All" : "Not all"}</b><span>routes meet every rule</span></div>
       </div>
+      <div class="card pv-hero"><div><h2 class="t-heading">What riders would see</h2>
+        <p class="t-small muted">Open the app as someone at a feeder stop in Paschim Vihar, 4 km from the metro: the next feeder in minutes, its ride to Janak Puri West, and the metro trip it joins. A preview on the plan's timetable, not a live service.</p></div>
+        <a class="btn primary" href="#/?preview=F-108-3">See it in the app</a></div>
+      <div class="section-title"><h2 class="t-heading">By station</h2><span class="t-small muted">tap one to see only its feeders</span></div>
+      <div class="chips-row fst" id="fstations" role="group" aria-label="Choose a station"><button type="button" class="chip on" data-st="">All ${S.stations} stations</button>${[...served].map((id) => { const r = f.routes.find((x) => x.station_id === id), n = f.routes.filter((x) => x.station_id === id).length;
+        return `<button type="button" class="chip" data-st="${id}"><i class="fdot" style="background:${colorOf[id]}"></i>${esc(r.station)} <span class="muted">${n}</span></button>`; }).join("")}</div>
       <div class="two-col planner-cols"><div>
         <div class="card chart-card"><h2 class="t-heading">The routes</h2><p class="t-small muted">Each colour is one station's feeders; the dashed line is the way back where it takes other roads. Tap a route for its details.</p>
           <div class="map" id="feeder-map" role="region" aria-label="Map of the feeder routes"></div>
@@ -2344,7 +2409,7 @@ async function pagePlanner() {
         </div>
       </div></div>
       <div class="section-title"><h2 class="t-heading">Every route, checked</h2><span class="t-small muted">peak headway; off-peak is twice as long</span></div>
-      <div class="card table-wrap"><table class="ftable"><thead><tr><th>Route</th><th>From</th><th>Towards</th><th>Km out / back</th><th>Round trip at peak</th><th>Every</th><th>Buses</th><th>Buildings served</th><th>Km a bus a day</th><th>Rules</th></tr></thead>
+      <div class="card table-wrap"><table class="ftable froutes"><thead><tr><th>Route</th><th>From</th><th>Towards</th><th>Km out / back</th><th>Round trip at peak</th><th>Every</th><th>Buses</th><th>Buildings served</th><th>Km a bus a day</th><th>Rules</th></tr></thead>
         <tbody>${f.routes.map((r, i) => `<tr data-r="${i}" tabindex="0"><td><i class="fdot" style="background:${colorOf[r.station_id]}"></i>${esc(r.id)}</td><td>${esc(r.station)}</td><td>${esc(r.towards)}</td><td class="tnum">${r.km_out} / ${r.km_back}</td><td class="tnum">${r.cycle_peak_min} min</td><td class="tnum">${r.headway_peak} min</td><td class="tnum">${r.buses}</td><td class="tnum">${inr(r.buildings_served)}</td><td class="tnum">${r.charging.km_day}</td><td>${ok(Object.values(r.checks).every(Boolean))}</td></tr>`).join("")}</tbody></table></div>
       <div class="section-title"><h2 class="t-heading">Stations considered</h2><span class="t-small muted">the ${f.stations.length} Delhi stations that need feeders most</span></div>
       <div class="card table-wrap"><table class="ftable"><thead><tr><th>Station</th><th>Weekday riders</th><th>Area DEVi reaches</th><th>Buildings DEVi doesn't reach</th><th>Feeders</th></tr></thead>
@@ -2360,7 +2425,14 @@ async function pagePlanner() {
     const show = (i) => {
       const r = f.routes[i];
       lines.forEach((l, j) => l.forEach((pl) => pl.setStyle({ weight: j === i ? 7 : 4, opacity: j === i || i == null ? 1 : 0.35 })));
-      pick.innerHTML = `<b>${esc(r.id)}</b>: ${esc(r.station)} metro to ${esc(r.towards)} · ${r.km_out} km · a bus every ${r.headway_peak} min at peak (${r.headway_offpeak} off-peak) · ${r.buses} buses · ${r.stops.length} stops · ${inr(r.buildings_served)} buildings within ${R.walk_m} m · lowest battery ${r.charging.lowest_km} km left`;
+      pick.innerHTML = `<div class="fp-head"><b>${esc(r.id)}</b><span>${esc(r.station)} metro to ${esc(r.towards)}</span><a class="btn primary" href="#/?preview=${enc(r.id)}">See it in the app</a></div>
+        <div class="kv"><span>A bus every</span><b class="tnum">${r.headway_peak} min at peak (7 to 11 am, 5 to 9 pm), ${r.headway_offpeak} min otherwise</b></div>
+        <div class="kv"><span>Hours</span><b class="tnum">${clock(R.service_hours[0] * 60)} to ${clock(R.service_hours[1] * 60)}</b></div>
+        <div class="kv"><span>Way out, way back</span><b class="tnum">${r.km_out} km, ${r.km_back} km · ${r.stops.length} and ${r.stops_back.length} stops</b></div>
+        <div class="kv"><span>Round trip</span><b class="tnum">${r.cycle_peak_min} min at peak, ${r.cycle_offpeak_min} min otherwise</b></div>
+        <div class="kv"><span>Buses</span><b class="tnum">${r.buses}, each about ${r.charging.km_day} km a day</b></div>
+        <div class="kv"><span>Charging</span><b class="tnum">at the terminal; lowest ${r.charging.lowest_km} km of range left ${ok(r.checks.charging_ok)}</b></div>
+        <div class="kv"><span>Newly served</span><b class="tnum">${inr(r.buildings_served)} buildings within ${R.walk_m} m of a stop</b></div>`;
       $$(".ftable tr[data-r]").forEach((tr) => tr.classList.toggle("on", +tr.dataset.r === i));
     };
     f.routes.forEach((r, i) => {
@@ -2374,6 +2446,19 @@ async function pagePlanner() {
     Object.values(st).forEach((r) => L.marker(r.path[0], { icon: dotIcon("board"), keyboard: false, zIndexOffset: 800 }).bindTooltip(`${esc(r.station)} metro`, { direction: "top", offset: [0, -8] }).addTo(lay));
     fitTo(m, lay);
     fitControl(m, "Show all routes", () => fitTo(m, lay));
+    // a station chosen: only its feeders on the map and in the table
+    $$("#fstations [data-st]").forEach((c) => (c.onclick = () => {
+      const id = c.dataset.st, mine = (r) => !id || String(r.station_id) === id;
+      $$("#fstations .chip").forEach((x) => x.classList.toggle("on", x === c));
+      c.parentElement.scrollLeft = c.offsetLeft - c.parentElement.offsetLeft - 12;
+      f.routes.forEach((r, j) => lines[j].forEach((pl) => mine(r) ? pl.addTo(lay) : pl.remove()));
+      $$(".ftable tr[data-r]").forEach((tr) => (tr.hidden = !mine(f.routes[+tr.dataset.r])));
+      const i = f.routes.findIndex(mine);
+      if (id) show(i); else pick.textContent = "Tap a route on the map or in the table.";
+      fitTo(m, id ? L.featureGroup(f.routes.flatMap((r, j) => mine(r) ? lines[j] : [])) : lay);
+    }));
+    const want = f.routes.findIndex((r) => r.id === params?.get("r"));      // #/planner?r=F-108-3: open on that route
+    if (want >= 0) { $(`#fstations [data-st="${f.routes[want].station_id}"]`)?.click(); show(want); fitTo(m, L.featureGroup(lines[want])); }
     $$(".ftable tr[data-r]").forEach((tr) => { tr.onclick = () => { show(+tr.dataset.r); fitTo(m, L.featureGroup(lines[+tr.dataset.r])); $("#feeder-map").scrollIntoView({ behavior: "smooth", block: "nearest" }); }; tr.onkeydown = (e) => { if (e.key === "Enter") tr.onclick(); }; });
   } catch (e) { view.innerHTML = `<div class="page">${errorBox(e.message)}</div>`; }
 }
@@ -2487,7 +2572,7 @@ async function pageAbout() {
 
 /* ================================================================= router */
 const ROUTES_TABLE = [
-  [/^\/?$/, "home", () => pageHome()],
+  [/^\/?$/, "home", (m, p) => pageHome(p)],
   [/^\/plan$/, "plan", (_, p) => pagePlan(p)],
   [/^\/best$/, "best", (_, p) => pageBest(p)],
   [/^\/crowd$/, "home", () => pageCrowd()],
@@ -2499,7 +2584,7 @@ const ROUTES_TABLE = [
   [/^\/metro\/(.+)$/, "routes", (m, p) => pageMetroLine(decodeURIComponent(m[1]), p)],
   [/^\/station\/(.+)$/, "stops", (m) => pageStation(decodeURIComponent(m[1]))],
   [/^\/about$/, "about", () => pageAbout()],
-  [/^\/planner$/, "planner", () => pagePlanner()],
+  [/^\/planner$/, "planner", (m, p) => pagePlanner(p)],
 ];
 let lastPath = null;
 function render({ quiet = false } = {}) {
@@ -2514,6 +2599,7 @@ function render({ quiet = false } = {}) {
   if (quiet && !(params.get("from") && params.get("to")) && ((path === "/plan" && $("#plan-form")) || (path === "/best" && $("#best-form")))) return;
   if (quiet && lastPath === raw && $("#home-map")) return homePulse();     // keep the map, the dot and the sheet where they are
   document.documentElement.classList.remove("home-map"); homeUI = null;
+  if (!previewOf(params)) demo = null;           // left the preview: the real location again
   const y = window.scrollY;
   picker?.close(true);
   dropMaps();

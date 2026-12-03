@@ -1456,3 +1456,40 @@ input.cs-range::-moz-range-progress { background: transparent; }
   .ad-dot, .ad-shade, .nf-w, .nf-veh, .hs-search, .hs-speak, .hs, .home-aim, .ad-tip, .hs-fav svg, .hs-speak svg, .home-map-el .leaflet-bottom { animation: none !important; transition: none !important; }
 }
 .hs.gone { visibility: hidden; transition: transform 320ms var(--ease-out), visibility 0s 320ms; }
+
+/* feeder preview (#/?preview=F-…): a note that nothing is running yet, the feeder card, its station */
+.pv-bar { position: fixed; z-index: 26; top: calc(var(--hm-top, 64px) + 76px); left: 12px; right: 12px; display: flex; align-items: center; gap: 10px;
+  padding: 8px 8px 8px 14px; border-radius: 16px; background: var(--surface); box-shadow: 0 2px 10px rgba(16, 24, 40, .18); font-size: 13px; line-height: 17px; color: var(--ink); }
+.pv-bar > b { color: var(--c1); flex-shrink: 0; }
+.home-aim.off { opacity: 0; pointer-events: none; }
+.pv-bar > span:not(.glass-warp) { flex: 1; min-width: 0; }
+.pv-bar .pv-exit { flex-shrink: 0; min-height: 32px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 999px; background: var(--ink); color: var(--surface); font-weight: 600; text-decoration: none; }
+@media (max-width: 899px) { .previewing .home-map-el .leaflet-top { top: 128px; } }
+.home-map-el > .pv-bar { position: absolute; z-index: 1001; top: 12px; left: 50%; right: auto; transform: translateX(-50%); width: min(560px, calc(100% - 110px)); }
+.hp-next { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin: 10px 0 12px; }
+.hp-next b { font: 700 28px/1.1 Archivo, sans-serif; color: var(--c1); }
+.hp-next span { color: var(--muted); font-size: 14px; }
+.pv-stn span { display: inline-flex; align-items: center; gap: 6px; transform: translate(-16px, -16px); padding: 4px 10px 4px 4px; border-radius: 999px;
+  background: var(--surface); color: var(--ink); box-shadow: 0 1px 4px rgba(16, 24, 40, .3); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pv-stn svg { width: 24px; height: 24px; padding: 3px; box-sizing: border-box; border-radius: 50%; background: var(--brand); fill: none; stroke: #FFFFFF; stroke-width: 2; }
+.pill.feeder { background: color-mix(in srgb, var(--c1) 16%, var(--surface)); color: var(--c1); }
+/* planner: what riders would see, stations, one route's detail; phones keep the table's key columns */
+.pv-hero { display: flex; align-items: center; gap: var(--md); padding: var(--md); flex-wrap: wrap; }
+.pv-hero > div { flex: 1 1 260px; }
+.pv-hero p { margin: 4px 0 0; }
+.pv-hero .btn, .feeder-pick .btn { text-decoration: none; }
+.pv-hero .btn { width: auto; flex: 0 0 auto; }
+@media (max-width: 640px) { .pv-hero .btn { flex: 1 1 100%; } }
+.chips-row.fst { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.chips-row.fst .chip { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; }
+.chips-row.fst .chip.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.chips-row.fst .chip.on .muted { color: inherit; opacity: .7; }
+.feeder-pick .fp-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 6px; }
+.feeder-pick .fp-head span { flex: 1 1 160px; }
+.feeder-pick .fp-head .btn { min-height: 36px; }
+.feeder-pick .kv { padding-left: 0; padding-right: 0; }
+@media (max-width: 640px) {
+  .froutes th:nth-child(4), .froutes td:nth-child(4), .froutes th:nth-child(5), .froutes td:nth-child(5),
+  .froutes th:nth-child(9), .froutes td:nth-child(9) { display: none; }
+}
+
