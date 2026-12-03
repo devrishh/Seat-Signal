@@ -7,6 +7,9 @@
 (function () {
   const LV = { Comfortable: "आरामदायक", Moderate: "मध्यम", Busy: "भीड़", Packed: "खचाखच" };
   const lv = (w) => LV[w] || LV[w[0].toUpperCase() + w.slice(1)] || w;
+  const CR = { "seats free": "सीटें खाली", "few seats": "कुछ सीटें", "standing room": "खड़े होने की जगह", packed: "खचाखच" };
+  const cr = (w) => CR[w.toLowerCase()] || w;
+  const CRX = "(Seats free|Few seats|Standing room|Packed|seats free|few seats|standing room|packed)";
   const DAY = { Weekday: "कार्यदिवस", Saturday: "शनिवार", "Sunday or holiday": "रविवार या छुट्टी", Sun: "रवि", Sat: "शनि",
     Mon: "सोम", Tue: "मंगल", Wed: "बुध", Thu: "गुरु", Fri: "शुक्र", weekday: "कार्यदिवस" };
   const MON = { Oct: "अक्टूबर", October: "अक्टूबर", Nov: "नवंबर", November: "नवंबर" };
@@ -94,7 +97,9 @@
     "Cancel": "रद्द करें", "Use this time": "यह समय चुनें", "Go back to live time": "लाइव समय पर लौटें", "Departure time": "निकलने का समय",
     "Back to live time": "लाइव समय पर लौटें",
     // levels
-    "Comfortable": "आरामदायक", "Moderate": "मध्यम", "Busy": "भीड़", "Packed": "खचाखच",
+    "Comfortable": "आरामदायक", "Seats free": "सीटें खाली", "Show fewer": "कम दिखाएँ", "Bus or metro, with how full each ride is": "बस या मेट्रो, हर सफ़र में कितनी भीड़ है", "Every route, stretch by stretch": "हर रूट, हिस्से-दर-हिस्से",
+    "How full each line is now": "हर लाइन अभी कितनी भरी है", "Any bus route and its live buses": "कोई भी बस रूट और उसकी लाइव बसें", "The calmest time for your trip": "आपकी यात्रा का सबसे शांत समय",
+    "Every bus at a stop, every train at a station": "स्टॉप की हर बस, स्टेशन की हर ट्रेन", "To the next stop: seats free": "अगले स्टॉप तक: सीटें खाली", "Few seats": "कुछ सीटें", "Standing room": "खड़े होने की जगह", "Moderate": "मध्यम", "Busy": "भीड़", "Packed": "खचाखच",
     // tour
     "Know the crowd before you board": "बस में चढ़ने से पहले भीड़ जानें",
     "Seat Signal shows how full a Delhi bus is likely to be, stretch by stretch, before you get on. It takes about 30 seconds to show you around.": "Seat Signal चढ़ने से पहले बताता है कि दिल्ली की बस हर हिस्से पर कितनी भरी होगी। परिचय में लगभग 30 सेकंड लगते हैं।",
@@ -123,6 +128,13 @@
     "Free for women with a Pink pass": "पिंक पास वाली महिलाओं के लिए मुफ़्त", "Distance by bus": "बस से दूरी", "Crowding": "भीड़",
     "Chance of a seat when you board": "चढ़ते समय सीट मिलने की संभावना", "Hide stops": "स्टॉप छिपाएँ", "Show stops": "स्टॉप दिखाएँ",
     "Show on map": "नक्शे पर दिखाएँ", "Show whole trip": "पूरी यात्रा दिखाएँ", "Show whole route": "पूरा रूट दिखाएँ",
+    "Crowding map": "भीड़ का नक्शा", "Stations on the line": "लाइन के स्टेशन", "Bus stops on the route": "रूट के बस स्टॉप",
+    "Each stop is coloured by how full the bus or train is to the next one at the time shown.": "हर स्टॉप का रंग बताता है कि दिखाए गए समय पर अगले स्टॉप तक बस या ट्रेन कितनी भरी है।", "Metro line": "मेट्रो लाइन", "to": "से", "· seats likely": "· सीट मिलने की संभावना", "· a seat is possible": "· सीट मिल सकती है",
+    "· you may stand": "· खड़े होना पड़ सकता है", "· expect to stand": "· खड़े होकर जाना होगा", "Direction": "दिशा", "Crowding at": "भीड़, समय", "Time of day": "दिन का समय", "No route found.": "कोई रूट नहीं मिला।",
+    "Not running at this time.": "इस समय नहीं चलती।", "See crowding stretch by stretch on a map": "नक्शे पर हर हिस्से की भीड़ देखें",
+    "How full each stretch of a bus route or metro line usually is. Drag the slider to change the time of day.": "बस रूट या मेट्रो लाइन का हर हिस्सा आमतौर पर कितना भरा होता है। समय बदलने के लिए स्लाइडर खींचें।",
+    "Load comes from DMRC's hourly station entries and exits (Sep 2024 to Feb 2025). Each trip is placed on its quickest path, and the riders on a stretch are divided by the trains that hour.": "भीड़ DMRC के स्टेशनों पर हर घंटे आने-जाने वालों की गिनती (सितंबर 2024 से फ़रवरी 2025) से निकाली गई है। हर यात्रा को सबसे तेज़ रास्ते पर रखा गया है, और किसी हिस्से के यात्रियों को उस घंटे की ट्रेनों से भाग दिया गया है।",
+    "Load comes from October 2026 e-tickets. Each ticket counts on every stretch from the stop where the rider got on to the stop where they got off, in the half hour the bus passes it. E-tickets are a sample of riders, so the numbers show where and when buses fill up, not exact passenger counts.": "भीड़ अक्टूबर 2026 के ई-टिकटों से निकाली गई है। हर टिकट, यात्री के चढ़ने वाले स्टॉप से उतरने वाले स्टॉप तक हर हिस्से पर गिना जाता है, उस आधे घंटे में जब बस वहाँ से गुज़रती है। ई-टिकट यात्रियों का एक हिस्सा भर हैं, इसलिए ये संख्याएँ बताती हैं कि बसें कहाँ और कब भरती हैं, यात्रियों की सटीक गिनती नहीं।",
     "listed here, but buses stop there later in the trip": "सूची में यहाँ है, पर बसें वहाँ यात्रा में बाद में रुकती हैं",
     "Crowding at other times": "दूसरे समय पर भीड़", "For the best overall trip, if you leave earlier or later.": "सबसे अच्छी यात्रा के लिए, अगर आप पहले या बाद में निकलें।",
     "Tap a time to see how crowded it is.": "भीड़ देखने के लिए कोई समय टैप करें।", "See the whole day": "पूरा दिन देखें",
@@ -168,6 +180,12 @@
     "Plan a trip to here": "यहाँ तक यात्रा प्लान करें", "Plan from here": "यहाँ से प्लान करें", "Plan to here": "यहाँ तक प्लान करें",
     "Start here": "यहाँ से शुरू", "Go here": "यहाँ जाएँ", "Choose on map": "नक्शे पर चुनें", "Move the map to the spot, or tap a stop": "नक्शे को उस जगह पर ले जाएँ, या किसी स्टॉप पर टैप करें",
     "Choose on the map": "नक्शे पर चुनें", "Close the map": "नक्शा बंद करें", "Choose start": "शुरुआत चुनें", "Choose destination": "मंज़िल चुनें",
+    "Speak": "बोलें", "Resize the panel": "पैनल का आकार बदलें", "Plan a trip and explore": "यात्रा प्लान करें और देखें", "Map around you": "आपके आसपास का नक्शा",
+    "Remove from saved trips": "सेव की गई यात्राओं से हटाएँ", "Save this trip": "यह यात्रा सेव करें", "Zoom in to choose a place": "जगह चुनने के लिए ज़ूम करें",
+    "Trying to find where you are…": "आपकी लोकेशन ढूँढ रहे हैं…", "Move the map to choose where you are": "आप कहाँ हैं, यह चुनने के लिए नक्शा खिसकाएँ", "Bus stop": "बस स्टॉप",
+    "The map follows you": "नक्शा आपके साथ चलता है",
+    "Tap here, or say where you're going. Your trip starts from the blue dot on the map. Every bus shows how long it takes, how long you'll wait, the fare and how full it's likely to be.": "यहाँ टैप करें, या बोलकर बताएँ कि आप कहाँ जा रहे हैं। आपकी यात्रा नक्शे के नीले बिंदु से शुरू होती है। हर बस के साथ दिखता है कि कितना समय लगेगा, कितना इंतज़ार करना होगा, किराया कितना है और उसमें कितनी भीड़ होने की संभावना है।",
+    "Move the map under the blue dot. Hold it still for a moment and the nearest bus stops and metro stations float up. Tap one to start there.": "नीले बिंदु के नीचे नक्शा खिसकाएँ। एक पल रुकें, तो सबसे पास के बस स्टॉप और मेट्रो स्टेशन ऊपर आ जाएँगे। वहाँ से शुरू करने के लिए किसी एक को टैप करें।",
     "Where you start": "आप कहाँ से शुरू करेंगे", "Where you're going": "आप कहाँ जा रहे हैं", "Show where I am": "मैं कहाँ हूँ, दिखाएँ",
     "Choose where you start on the map": "शुरुआत की जगह नक्शे पर चुनें", "Choose where you go on the map": "मंज़िल नक्शे पर चुनें", "See every bus at this stop": "इस स्टॉप की हर बस देखें", "Back to this stop": "इस स्टॉप पर लौटें",
     "Buses usually calmest here": "यहाँ बसें आमतौर पर सबसे खाली", "Buses usually busiest here": "यहाँ बसें आमतौर पर सबसे भरी",
@@ -284,6 +302,10 @@
     [/^(Calmer|Busier) than half an hour before\. Busiest at (.+)\.$/, (m) => `आधे घंटे पहले से ${m[1] === "Calmer" ? "कम" : "ज़्यादा"} भीड़। सबसे ज़्यादा भीड़ ${m[2]} पर।`],
     [/^About as busy as half an hour before\. Busiest at (.+)\.$/, (m) => `आधे घंटे पहले जितनी ही भीड़। सबसे ज़्यादा भीड़ ${m[1]} पर।`],
     [/^Towards (.+)$/, (m) => `${m[1]} की ओर`],
+    [/^\(index (\d+)\)$/, (m) => `(सूचकांक ${m[1]})`],
+    [/^Busiest stretch at (.+)$/, (m) => `${m[1]} पर सबसे व्यस्त हिस्सा`],
+    [/^About ([\d,]+) people on each train\.$/, (m) => `हर ट्रेन में लगभग ${m[1]} लोग।`],
+    [/^About (\d+) e-ticket riders on this stretch in the half hour\.$/, (m) => `आधे घंटे में इस हिस्से पर लगभग ${m[1]} ई-टिकट यात्री।`],
     [/^You'd board the (.+) at (.+), about (.+), when the last trains run there\. Check$/, (m) => `आप ${m[2]} से ${m[1]} लगभग ${m[3]} पर लेंगे, जब वहाँ आख़िरी ट्रेनें चलती हैं। देख लें`],
     [/^You'd board the (.+) at (.+), about (.+)\. Leave soon, and check$/, (m) => `आप ${m[2]} से ${m[1]} लगभग ${m[3]} पर लेंगे। जल्दी निकलें और देख लें`],
     [/^Near (.+)$/, (m) => `${m[1]} के पास`],
@@ -291,6 +313,7 @@
     [/^Clear roads −(\d+) min$/, (m) => `सड़कें खाली −${m[1]} मिनट`],
     [/^Live traffic from Google: (\d+)% (slower|faster) than usual, included$/, (m) => `Google से अभी का ट्रैफ़िक: आम दिनों से ${m[1]}% ${m[2] === "slower" ? "धीमा" : "तेज़"}, समय में जोड़ा गया`],
     [/^Bus stop · (\d+) routes?$/, (m) => `बस स्टॉप · ${m[1]} रूट`],
+    [/^(\d+) m$/, (m) => `${m[1]} मीटर`], [/^([\d.]+) km$/, (m) => `${m[1]} km`],
     [/^Live traffic from Google: about usual for this hour$/, () => "Google से अभी का ट्रैफ़िक: इस समय के लिए आम जैसा"],
     [/^Board (.+) here, about (.+)$/, (m) => `यहाँ से ${m[1]} लें, लगभग ${m[2]}`],
     [/^Change to (.+) here, about (.+)$/, (m) => `यहाँ ${m[1]} में बदलें, लगभग ${m[2]}`],
@@ -328,6 +351,7 @@
     [/^about (\d+) minutes?$/, (m) => `लगभग ${min(m[1])}`],
     [/^in about (\d+) minutes?, from the timetable$/, (m) => `लगभग ${min(m[1])} में, समय-सारणी से`],
     [/^from the timetable$/, () => "समय-सारणी से"], [/^from the live feed$/, () => "लाइव फ़ीड से"],
+    [/^from (.+)$/, (m) => `${m[1]} से`],                       // "from Kashmere Gate" under a saved or recent trip
     [/^A bus every (\d+) minutes?$/, (m) => `हर ${min(m[1])} में एक बस`],
     [/^a bus every (\d+) minutes?$/, (m) => `हर ${min(m[1])} में एक बस`],
     [/^few buses at this time$/, () => "इस समय कम बसें"], [/^timetable not known$/, () => "समय-सारणी उपलब्ध नहीं"],
@@ -350,17 +374,18 @@
     [/^(comfortable|moderate|busy|packed), seat chance (\d+)%$/, (m) => `${lv(m[1])}, सीट की संभावना ${m[2]}%`],
     [/^(comfortable|moderate|busy|packed) from here$/, (m) => `यहाँ से ${lv(m[1])}`],
     [/^(Comfortable|Moderate|Busy|Packed) when you board, (\d+)% chance of a seat$/, (m) => `चढ़ते समय ${lv(m[1])}, सीट की ${m[2]}% संभावना`],
-    [/^To the next stop: (comfortable|moderate|busy|packed) \((\d+) of 100\)$/, (m) => `अगले स्टॉप तक: ${lv(m[1])} (100 में से ${m[2]})`],
+    [/^Show all recent searches \((\d+)\)$/, (m) => `सभी हाल की खोजें दिखाएँ (${m[1]})`],
+    [new RegExp(`^To the next stop: ${CRX}$`), (m) => `अगले स्टॉप तक: ${cr(m[1])}`],
     [/^Change buses at (.+)\. Walk about 3 minutes, then wait about (\d+) minutes? \((.+)\)\.$/, (m) => `${m[1]} पर बस बदलें। लगभग 3 मिनट पैदल, फिर लगभग ${min(m[2])} इंतज़ार (${tr1(m[3]) ?? m[3]})।`],
     [/^Get off at (.+) and walk to (.+), about 3 minutes, then wait about (\d+) minutes? \((.+)\)\.$/, (m) => `${m[1]} पर उतरें और ${m[2]} तक पैदल जाएँ, लगभग 3 मिनट, फिर लगभग ${min(m[3])} इंतज़ार (${tr1(m[4]) ?? m[4]})।`],
     [/^Walk about (\d+) minutes? \((\d+) m\) to (.+)\.$/, (m) => `${m[3]} तक लगभग ${min(m[1])} (${m[2]} मीटर) पैदल।`],
     [/^one ticket per bus: (.+)$/, (m) => `हर बस का अलग टिकट: ${m[1]}`],
     [/^(\d+) more routes? also runs? between these stops\. (?:They're|It's) hidden because (?:their|its) October ticket data is too thin to trust (?:their|its) times\.$/, (m) => `इन स्टॉप के बीच ${m[1]} और रूट भी चलते हैं। अक्टूबर का टिकट डेटा कम होने से उनके समय पर भरोसा नहीं, इसलिए वे छिपाए गए हैं।`],
     [/^(.+) and (.+) are about (\d+) m apart\. It's quicker to walk than to wait for a bus\.$/, (m) => `${m[1]} और ${m[2]} लगभग ${m[3]} मीटर दूर हैं। बस का इंतज़ार करने से पैदल जाना जल्दी है।`],
-    [/^crowding (\d+)$/, (m) => `भीड़ ${m[1]}`],
-    [/^Leave at (.+), crowding (\d+)$/, (m) => `${m[1]} पर निकलें, भीड़ ${m[2]}`],
-    [/^(.+), crowding (\d+)$/, (m) => `${m[1]}, भीड़ ${m[2]}`],
-    [/^(\d+) of 100$/, (m) => `100 में से ${m[1]}`],
+    [new RegExp(`^Leave at (.+), ${CRX}$`), (m) => `${m[1]} पर निकलें, ${cr(m[2])}`],
+    [new RegExp(`^(.+), ${CRX}$`), (m) => `${m[1]}, ${cr(m[2])}`],
+    [new RegExp(`^(.*?) ?· ${CRX}$`), (m) => `${m[1]} · ${cr(m[2])}`.trimStart()],
+    [new RegExp(`^ · ${CRX} · about (\\d+) min$`), (m) => ` · ${cr(m[1])} · लगभग ${m[2]} मिनट`],
     [/^(.+) then (.+)$/, (m) => `${m[1]}, फिर ${m[2]}`],
     [/^Route (.+), (AC|non-AC)$/, (m) => `रूट ${m[1]}, ${m[2] === "AC" ? "AC" : "नॉन-AC"}`],
     [/^Route (.+) (up|down)$/, (m) => `रूट ${m[1]} (${m[2] === "up" ? "अप" : "डाउन"})`],

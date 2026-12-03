@@ -4,11 +4,13 @@
 
    window.Vehicles3D.mount(canvas, { kind })  ->  { setKind(kind), lift(on), destroy() }
    window.Vehicles3D.snapshot(kind, w, h)     ->  PNG data URL (used to make the still images)
-   kind: "bus" (green, non-AC), "bus-ac" (red, AC) or "metro".                                    */
+   kind: "bus" (green, non-AC), "bus-ac" (red, AC) or "metro"; for the home tiles also "route" (a trip
+   on a map tile), "map" (a folded crowding map), "clock" (best time) and "stop" (a bus shelter).  */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Group, Mesh, Shape, ExtrudeGeometry, BoxGeometry, CylinderGeometry,
   PlaneGeometry, MeshStandardMaterial, MeshBasicMaterial, HemisphereLight, DirectionalLight, PMREMGenerator,
   CanvasTexture, Box3, Vector3, SRGBColorSpace, ACESFilmicToneMapping, MathUtils,
+  TubeGeometry, CatmullRomCurve3, SphereGeometry, ConeGeometry, TorusGeometry,
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
@@ -160,7 +162,98 @@ function shadow(len, wid) {
   return p;
 }
 
-const make = (kind, o) => (kind === "metro" ? metro(o.stripe) : bus(kind === "bus-ac"));
+/* ---------- the home tiles' objects, in the same materials and light ---------- */
+const BLUE = 0x1f5fc4, CREAM = 0xf3efe4, ROAD = 0xc3ccd6;
+function rrect(w, h, r) {
+  const s = new Shape(), x = w / 2, y = h / 2;
+  s.moveTo(-x + r, -y); s.lineTo(x - r, -y); s.quadraticCurveTo(x, -y, x, -y + r); s.lineTo(x, y - r); s.quadraticCurveTo(x, y, x - r, y);
+  s.lineTo(-x + r, y); s.quadraticCurveTo(-x, y, -x, y - r); s.lineTo(-x, -y + r); s.quadraticCurveTo(-x, -y, -x + r, -y);
+  return s;
+}
+function flat(w, d, t, r, material, y = 0) {       // a rounded slab lying flat, its top at y + t
+  const m = shell(rrect(w, d, r), t, Math.min(0.06, t / 3), material); m.rotation.x = -Math.PI / 2; m.position.y = y + t / 2; return m;
+}
+const cyl = (r, h, material, x, y, z, seg = 32) => { const m = new Mesh(new CylinderGeometry(r, r, h, seg), material); m.position.set(x, y, z); return m; };
+function pin(color, y0) {                           // a map pin standing on y0
+  const g = new Group(), m = mat(color, { roughness: 0.35 });
+  const cone = new Mesh(new ConeGeometry(0.62, 1.5, 32), m); cone.rotation.x = Math.PI; cone.position.y = y0 + 0.75; g.add(cone);
+  const head = new Mesh(new SphereGeometry(0.78, 32, 24), m); head.position.y = y0 + 1.75; g.add(head);
+  const eye = new Mesh(new SphereGeometry(0.32, 24, 16), mat(0xffffff)); eye.position.set(0, y0 + 1.8, -0.6); g.add(eye);
+  return g;
+}
+function person(color, x, z) {                     // a little standing figure: body and head
+  const g = new Group(), m = mat(color, { roughness: 0.4 });
+  const body = new Mesh(new CylinderGeometry(0.15, 0.2, 0.5, 18), m); body.position.y = 0.3; g.add(body);
+  const head = new Mesh(new SphereGeometry(0.15, 18, 12), m); head.position.y = 0.72; g.add(head);
+  g.position.set(x, 0.04, z); return g;
+}
+function route() {                                  // Plan a trip: a route drawn across a map tile, start dot to pin
+  const g = new Group(), road = mat(ROAD);
+  g.add(flat(6, 6, 0.36, 0.9, mat(0xe6ecf3)));
+  g.add(box(5.4, 0.04, 0.55, road, 0, 0.38, 1.4)); g.add(box(0.55, 0.04, 5.4, road, -1.3, 0.38, 0)); g.add(box(0.55, 0.04, 5.4, road, 1.5, 0.38, 0));
+  g.add(box(2.4, 0.05, 1.5, mat(0xbfe3c6), -0.1, 0.39, 1.6));             // a park
+  const curve = new CatmullRomCurve3([[-2.1, 0.5, -2.1], [-1.3, 0.5, -1.0], [0.2, 0.5, -1.4], [1.5, 0.5, -0.4], [1.5, 0.5, 0.9], [2.0, 0.5, 1.9]].map((p) => new Vector3(...p)));
+  g.add(new Mesh(new TubeGeometry(curve, 80, 0.17, 12), mat(BLUE, { roughness: 0.3 })));
+  g.add(cyl(0.48, 0.22, mat(0xffffff), -2.1, 0.5, -2.1)); g.add(cyl(0.3, 0.26, mat(BLUE), -2.1, 0.5, -2.1));
+  const p = pin(0xe0393e, 0.38); p.position.set(2.0, 0, 1.9); g.add(p);
+  return g;
+}
+function crowdMap() {                               // Crowding map: a folded map with a route coloured green to red
+  const g = new Group(), w = 2.3, a = 0.24, run = w * Math.cos(a), lift = w * Math.sin(a);
+  const legs = [[0x2e9d57, 0x2e9d57], [0xe8b521, 0xe07b2a], [0xe07b2a, 0xd8343a]];
+  const crowd = [[0x2e9d57, [[-0.4, -1.2], [0.5, 1.5]]],
+    [0xe8a021, [[-0.6, -1.3], [0.1, -0.9], [0.6, -1.5], [-0.3, 1.5], [0.5, 1.4]]],
+    [0xd8343a, [[-0.7, -1.5], [-0.1, -1.2], [0.5, -1.55], [0.75, -0.85], [-0.55, -0.6], [0.15, -0.45], [-0.6, 1.45], [0.05, 1.6], [0.6, 1.3]]]];
+  for (let i = 0; i < 3; i++) {
+    const p = new Group(); p.position.set((i - 1) * run, lift / 2 + 0.08, 0); p.rotation.z = i % 2 ? -a : a;
+    p.add(box(w, 0.08, 4.2, mat(i % 2 ? 0xece8de : CREAM, { roughness: 0.7 }), 0, 0, 0));
+    p.add(box(w, 0.03, 0.34, mat(ROAD), 0, 0.055, -1.2)); p.add(box(0.3, 0.03, 4.2, mat(ROAD), 0.4, 0.055, 0));
+    p.add(box(w / 2, 0.09, 0.46, mat(legs[i][0]), -w / 4, 0.09, 0.7)); p.add(box(w / 2, 0.09, 0.46, mat(legs[i][1]), w / 4, 0.09, 0.7));
+    p.add(box(w, 0.04, 0.6, mat(0xa9d3f0), 0, 0.06, -0.3)); p.add(box(0.9, 0.04, 1.1, mat(0xc4e4c9), -0.5, 0.06, 1.6));   // river, park
+    p.add(cyl(0.22, 0.14, mat(0xffffff), -w / 2 + 0.25, 0.1, 0.7, 20));
+    const [col, spots] = crowd[i];                   // people standing on the map: few and green where it's quiet, a red crowd where it's packed
+    for (const [x, z] of spots) p.add(person(col, x, z));
+    g.add(p);
+  }
+  return g;
+}
+function clock() {                                  // Best time to travel: a desk alarm clock at ten past ten
+  const g = new Group(), body = mat(BLUE, { roughness: 0.3 }), dark = mat(0x1b2733), y = 2.5;
+  const rim = new Mesh(new CylinderGeometry(2, 2, 1, 56), body); rim.rotation.x = Math.PI / 2; rim.position.set(0, y, 0); g.add(rim);
+  const face = new Mesh(new CylinderGeometry(1.72, 1.72, 0.1, 56), mat(0xfbfbfa, { roughness: 0.5 })); face.rotation.x = Math.PI / 2; face.position.set(0, y, -0.48); g.add(face);
+  for (let i = 0; i < 12; i++) {
+    const t = (i / 12) * Math.PI * 2, big = i % 3 === 0, k = box(big ? 0.14 : 0.08, big ? 0.36 : 0.22, 0.05, dark, 0, 0, 0);
+    k.position.set(Math.sin(t) * 1.42, y + Math.cos(t) * 1.42, -0.55); k.rotation.z = -t; g.add(k);
+  }
+  const hand = (len, wid, turn) => { const h = new Group(); h.position.set(0, y, -0.6); const m = box(wid, len, 0.05, dark, 0, len / 2 - 0.15, 0); h.add(m); h.rotation.z = -turn; g.add(h); };
+  hand(0.95, 0.16, (10 / 12 + 10 / 720) * Math.PI * 2); hand(1.35, 0.11, (10 / 60) * Math.PI * 2);
+  const cap = cyl(0.13, 0.1, mat(0xe0393e), 0, y, -0.66, 20); cap.rotation.x = Math.PI / 2; g.add(cap);
+  for (const s of [-1, 1]) {
+    const bell = new Mesh(new SphereGeometry(0.62, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), body); bell.position.set(s * 1.25, y + 1.62, 0); bell.rotation.z = -s * 0.55; g.add(bell);
+    const foot = cyl(0.16, 0.7, dark, s * 1.15, 0.4, 0, 16); foot.rotation.z = s * 0.35; g.add(foot);
+  }
+  const arc = new Mesh(new TorusGeometry(0.75, 0.09, 10, 28, Math.PI), dark); arc.position.set(0, y + 1.85, 0); g.add(arc);
+  return g;
+}
+function stop() {                                   // Stops and stations: a bus shelter with its stop sign
+  const g = new Group(), steel = mat(0xb9bec4, { roughness: 0.35, metalness: 0.6 });
+  g.add(flat(7.4, 3.4, 0.18, 0.3, mat(0xd9dde2)));
+  for (const x of [-2.3, 2.3]) g.add(cyl(0.09, 3.2, steel, x, 1.78, 1.1, 16));
+  g.add(flat(5.4, 2.5, 0.24, 0.25, mat(BLUE, { roughness: 0.35 }), 3.3));
+  g.add(box(4.6, 2.1, 0.05, mat(0x9cc3ea, { transparent: true, opacity: 0.45, roughness: 0.05 }), 0, 1.95, 1.15));
+  g.add(box(3.2, 0.14, 0.62, mat(0xc4894a, { roughness: 0.7 }), 0, 0.95, 0.65));
+  for (const x of [-1.3, 1.3]) g.add(box(0.1, 0.78, 0.5, steel, x, 0.55, 0.65));
+  g.add(cyl(0.08, 4.3, steel, 3.2, 2.3, -0.9, 16));
+  const sign = new Group(); sign.position.set(3.2, 4.3, -0.9);
+  const disc = new Mesh(new CylinderGeometry(0.72, 0.72, 0.1, 40), mat(0xe0393e)); disc.rotation.x = Math.PI / 2; sign.add(disc);
+  const inner = new Mesh(new CylinderGeometry(0.5, 0.5, 0.12, 40), mat(0xffffff)); inner.rotation.x = Math.PI / 2; sign.add(inner);
+  sign.add(box(0.52, 0.32, 0.05, mat(BLUE), 0, 0.02, -0.08)); sign.add(box(0.34, 0.1, 0.05, mat(0xffffff), 0, 0.08, -0.11));
+  g.add(sign);
+  return g;
+}
+const FEAT = { route: [route, 0.55, 0.85], map: [crowdMap, 0.4, 0.6], clock: [clock, 0.38, 0.18], stop: [stop, 0.42, 0.32] };   // model, yaw, camera height
+
+const make = (kind, o) => (FEAT[kind] ? FEAT[kind][0]() : kind === "metro" ? metro(o.stripe) : bus(kind === "bus-ac"));
 
 /* One scene: the vehicle at a three-quarter view from the front left, as in the references. */
 function stage(canvas, kind, o = {}) {
@@ -175,7 +268,7 @@ function stage(canvas, kind, o = {}) {
   const cam = new PerspectiveCamera(o.fov || 20, 1, 0.1, 200);
   const rig = new Group(); scene.add(rig);
   let car = null, shade = null, size = new Vector3();
-  const yaw = o.yaw ?? (kind === "metro" ? 0.72 : 0.86);                   // turned to show the front and the left (door) side
+  const yaw = o.yaw ?? FEAT[kind]?.[1] ?? (kind === "metro" ? 0.72 : 0.86);                   // turned to show the front and the left (door) side
   function load(k) {
     if (car) { rig.remove(car); rig.remove(shade); }
     car = make(k, o); const bb = new Box3().setFromObject(car); bb.getSize(size);
@@ -189,7 +282,7 @@ function stage(canvas, kind, o = {}) {
     // aim from the front left, then pull in until the vehicle just fills the frame (pad = margin)
     rig.updateMatrixWorld(true);
     const bb = new Box3().setFromObject(car), c = bb.getCenter(new Vector3());
-    const dir = new Vector3(0.18, o.elev ?? 0.3, -1).normalize(), pad = o.pad ?? 0.08;
+    const dir = new Vector3(0.18, o.elev ?? FEAT[kind]?.[2] ?? 0.3, -1).normalize(), pad = o.pad ?? 0.08;
     let dist = 40;
     for (let i = 0; i < 4; i++) {
       cam.position.copy(c).addScaledVector(dir, dist); cam.lookAt(c); cam.updateProjectionMatrix(); cam.updateMatrixWorld();

@@ -211,11 +211,11 @@ buses, charging, GTFS) into `data/feeder_plan.json` and `data/feeder_gtfs.zip`; 
   within 400 m per bus (buildings within 800 m of the station, or 500 m of a DEVi stop,
   count for nothing), while a bus still adds at least 25 buildings; spare buses then make routes
   more frequent (8 minutes at peak), and only then are more routes added.
-- **Result.** 63 routes from 30 stations, 500 buses, 24,438 buildings newly within
+- **Result.** 63 routes from 29 stations, 500 buses, 24,460 buildings newly within
   400 m of a stop; every route meets the length, width and charging rules.
 - **Charging.** A 9 m e-bus like DEVi's (over 200 km a charge; planned on 80%, about 0.9 kWh/km,
   an assumption). Buses leave the depot full; off-peak, when service halves, the resting half charge
-  at the station on 60 kW chargers (269 in all). Each route's lowest charge in the day is
+  at the station on 60 kW chargers (270 in all). Each route's lowest charge in the day is
   in the plan; none goes below 10% of the usable range.
 - **GTFS.** The plan is a frequency-based GTFS feed (agency, stops, routes, trips both ways,
   stop_times, frequencies by period, shapes, calendar), following gtfs.org's Schedule reference.

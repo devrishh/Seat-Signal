@@ -294,7 +294,7 @@
 "Golf View Apartments",
 "PRESS ENCLAVE"
 ],
-"score": 0.854,
+"score": 0.853,
 "bus_gap": 0.47
 },
 {
@@ -364,39 +364,6 @@
 "bus_gap": 0.79
 },
 {
-"id": 97,
-"name": "Rajendra Place",
-"lines": [
-"BLUE"
-],
-"lat": 28.64241,
-"lon": 77.191833,
-"demand": 51960,
-"devi_stops_1500m": 8,
-"devi_routes_500m": [
-"D-0005"
-],
-"bus_trips_1km": 37023,
-"bus_routes_500m": 68,
-"buildings_2km": 8999,
-"buildings_without_devi": 3979,
-"devi_covered_share": 0.63,
-"footprint_m2": 227,
-"poi_1km": 358,
-"neighbourhoods": [
-"8",
-"17-A",
-"6",
-"15-A",
-"18",
-"16",
-"15",
-"14-A"
-],
-"score": 0.84,
-"bus_gap": 0.73
-},
-{
 "id": 63,
 "name": "Chhattarpur",
 "lines": [
@@ -459,7 +426,7 @@
 "Subhavana Niketan",
 "Rajdhani Enclave"
 ],
-"score": 0.832,
+"score": 0.831,
 "bus_gap": 0.58
 },
 {
@@ -716,6 +683,39 @@
 "bus_gap": 0.76
 },
 {
+"id": 97,
+"name": "Rajendra Place",
+"lines": [
+"BLUE"
+],
+"lat": 28.644493,
+"lon": 77.177494,
+"demand": 51960,
+"devi_stops_1500m": 5,
+"devi_routes_500m": [
+"D-040"
+],
+"bus_trips_1km": 37765,
+"bus_routes_500m": 132,
+"buildings_2km": 7509,
+"buildings_without_devi": 2813,
+"devi_covered_share": 0.68,
+"footprint_m2": 238,
+"poi_1km": 148,
+"neighbourhoods": [
+"3-A",
+"DDA MIG Flats Phase 1",
+"7-A",
+"8-A",
+"LIG Flats Prasad Nagar",
+"2-A",
+"6-A",
+"9-A"
+],
+"score": 0.769,
+"bus_gap": 0.73
+},
+{
 "id": 25,
 "name": "Nangloi",
 "lines": [
@@ -746,8 +746,8 @@
 "Shiv Vihar Apartments",
 "Venus Apartments"
 ],
-"score": 0.766,
-"bus_gap": 0.62
+"score": 0.765,
+"bus_gap": 0.61
 },
 {
 "id": 44,
@@ -785,39 +785,6 @@
 "bus_gap": 0.74
 },
 {
-"id": 12,
-"name": "Shastri Nagar",
-"lines": [
-"RED"
-],
-"lat": 28.670135,
-"lon": 77.181679,
-"demand": 34641,
-"devi_stops_1500m": 9,
-"devi_routes_500m": [
-"D-0005"
-],
-"bus_trips_1km": 16531,
-"bus_routes_500m": 53,
-"buildings_2km": 4322,
-"buildings_without_devi": 3149,
-"devi_covered_share": 0.6,
-"footprint_m2": 233,
-"poi_1km": 33,
-"neighbourhoods": [
-"1-C",
-"27-B",
-"2-C",
-"25-B",
-"26-B",
-"Bharat Nagar",
-"23-B",
-"Shree Nagar"
-],
-"score": 0.752,
-"bus_gap": 0.8
-},
-{
 "id": 132,
 "name": "Govind Puri",
 "lines": [
@@ -851,8 +818,41 @@
 "Pocket 4",
 "L - II"
 ],
-"score": 0.752,
+"score": 0.754,
 "bus_gap": 0.55
+},
+{
+"id": 12,
+"name": "Shastri Nagar",
+"lines": [
+"RED"
+],
+"lat": 28.670135,
+"lon": 77.181679,
+"demand": 34641,
+"devi_stops_1500m": 9,
+"devi_routes_500m": [
+"D-0005"
+],
+"bus_trips_1km": 16531,
+"bus_routes_500m": 53,
+"buildings_2km": 4322,
+"buildings_without_devi": 3149,
+"devi_covered_share": 0.6,
+"footprint_m2": 233,
+"poi_1km": 33,
+"neighbourhoods": [
+"1-C",
+"27-B",
+"2-C",
+"25-B",
+"26-B",
+"Bharat Nagar",
+"23-B",
+"Shree Nagar"
+],
+"score": 0.752,
+"bus_gap": 0.8
 },
 {
 "id": 20,
@@ -1001,8 +1001,8 @@
 "footprint_m2": 268,
 "poi_1km": 40,
 "neighbourhoods": [],
-"score": 0.745,
-"bus_gap": 0.46
+"score": 0.744,
+"bus_gap": 0.45
 },
 {
 "id": 18,
@@ -1034,8 +1034,8 @@
 "Jhulelal Apartments",
 "Prashant Vihar A Block"
 ],
-"score": 0.742,
-"bus_gap": 0.32
+"score": 0.74,
+"bus_gap": 0.31
 },
 {
 "id": 66,
@@ -1060,6 +1060,30 @@
 ],
 "score": 0.74,
 "bus_gap": 0.93
+},
+{
+"id": 99,
+"name": "Shadipur",
+"lines": [
+"BLUE"
+],
+"lat": 28.65143,
+"lon": 77.156021,
+"demand": 50242,
+"devi_stops_1500m": 9,
+"devi_routes_500m": [
+"D-6001"
+],
+"bus_trips_1km": 79138,
+"bus_routes_500m": 124,
+"buildings_2km": 2666,
+"buildings_without_devi": 2967,
+"devi_covered_share": 0.48,
+"footprint_m2": 388,
+"poi_1km": 36,
+"neighbourhoods": [],
+"score": 0.729,
+"bus_gap": 0.36
 },
 {
 "id": 137,
@@ -1091,32 +1115,8 @@
 "Eros Royale Retreat",
 "EWS Charmwood"
 ],
-"score": 0.73,
-"bus_gap": 0.32
-},
-{
-"id": 99,
-"name": "Shadipur",
-"lines": [
-"BLUE"
-],
-"lat": 28.65143,
-"lon": 77.156021,
-"demand": 50242,
-"devi_stops_1500m": 9,
-"devi_routes_500m": [
-"D-6001"
-],
-"bus_trips_1km": 79138,
-"bus_routes_500m": 124,
-"buildings_2km": 2666,
-"buildings_without_devi": 2967,
-"devi_covered_share": 0.48,
-"footprint_m2": 388,
-"poi_1km": 36,
-"neighbourhoods": [],
-"score": 0.729,
-"bus_gap": 0.37
+"score": 0.728,
+"bus_gap": 0.31
 },
 {
 "id": 95,
@@ -1148,7 +1148,7 @@
 "39",
 "Keshav Kunj"
 ],
-"score": 0.718,
+"score": 0.717,
 "bus_gap": 0.45
 },
 {
@@ -1181,8 +1181,8 @@
 "Bangali Basti (C Block)",
 "H-3 Block"
 ],
-"score": 0.707,
-"bus_gap": 0.63
+"score": 0.706,
+"bus_gap": 0.62
 },
 {
 "id": 194,
@@ -1245,7 +1245,7 @@
 "Pakistani Jhuggi"
 ],
 "score": 0.698,
-"bus_gap": 0.5
+"bus_gap": 0.49
 },
 {
 "id": 60,
@@ -1277,8 +1277,8 @@
 "j",
 "Saket Court Residential Complex"
 ],
-"score": 0.696,
-"bus_gap": 0.34
+"score": 0.694,
+"bus_gap": 0.32
 },
 {
 "id": 104,
@@ -1406,7 +1406,7 @@
 "J-Block",
 "Green View Apartments"
 ],
-"score": 0.668,
+"score": 0.667,
 "bus_gap": 0.46
 },
 {
@@ -1439,8 +1439,41 @@
 "Ashok Vihar",
 "Aryabhatta Enclave"
 ],
-"score": 0.665,
+"score": 0.664,
 "bus_gap": 0.49
+},
+{
+"id": 40,
+"name": "Adarsh Nagar",
+"lines": [
+"YELLOW"
+],
+"lat": 28.717795,
+"lon": 77.170497,
+"demand": 21049,
+"devi_stops_1500m": 9,
+"devi_routes_500m": [
+"D-2201"
+],
+"bus_trips_1km": 13538,
+"bus_routes_500m": 134,
+"buildings_2km": 5454,
+"buildings_without_devi": 4060,
+"devi_covered_share": 0.46,
+"footprint_m2": 172,
+"poi_1km": 322,
+"neighbourhoods": [
+"Panchvati",
+"H-3 Block",
+"H-4 Block",
+"Dhobi Ghat",
+"H-1 Block",
+"Pakistani Jhuggi",
+"Sahipur Village",
+"C Block Jhuggi"
+],
+"score": 0.661,
+"bus_gap": 0.69
 },
 {
 "id": 9,
@@ -1467,8 +1500,8 @@
 "Jhabbu Lal Colony",
 "Police Colony"
 ],
-"score": 0.653,
-"bus_gap": 0.45
+"score": 0.652,
+"bus_gap": 0.44
 },
 {
 "id": 19,
@@ -1567,8 +1600,8 @@
 "C-1",
 "C4F"
 ],
-"score": 0.639,
-"bus_gap": 0.51
+"score": 0.641,
+"bus_gap": 0.5
 },
 {
 "id": 102,
@@ -1592,8 +1625,8 @@
 "footprint_m2": 260,
 "poi_1km": 88,
 "neighbourhoods": [],
-"score": 0.635,
-"bus_gap": 0.61
+"score": 0.634,
+"bus_gap": 0.6
 },
 {
 "id": 121,
@@ -1627,26 +1660,35 @@
 "bus_gap": 0.9
 },
 {
-"id": 160,
-"name": "Lal Quila",
+"id": 3,
+"name": "Mansrover park",
 "lines": [
-"VIOLET"
+"RED"
 ],
-"lat": 28.657576,
-"lon": 77.236595,
-"demand": 39199,
-"devi_stops_1500m": 0,
+"lat": 28.675352,
+"lon": 77.301178,
+"demand": 19728,
+"devi_stops_1500m": 5,
 "devi_routes_500m": [],
-"bus_trips_1km": 39796,
-"bus_routes_500m": 91,
-"buildings_2km": 1715,
-"buildings_without_devi": 1759,
-"devi_covered_share": 0.28,
-"footprint_m2": 367,
-"poi_1km": 186,
-"neighbourhoods": [],
+"bus_trips_1km": 1769,
+"bus_routes_500m": 21,
+"buildings_2km": 2804,
+"buildings_without_devi": 2946,
+"devi_covered_share": 0.38,
+"footprint_m2": 374,
+"poi_1km": 60,
+"neighbourhoods": [
+"Shri Ram Nagar",
+"B Block",
+"C Block",
+"Vivek Vihar Police Residential Area",
+"Block A",
+"Pocket A",
+"Pocket F",
+"Block B Yojana Vihar"
+],
 "score": 0.622,
-"bus_gap": 0.6
+"bus_gap": 0.93
 },
 {
 "id": 28,
@@ -1684,35 +1726,26 @@
 "bus_gap": 0.27
 },
 {
-"id": 3,
-"name": "Mansrover park",
+"id": 160,
+"name": "Lal Quila",
 "lines": [
-"RED"
+"VIOLET"
 ],
-"lat": 28.675352,
-"lon": 77.301178,
-"demand": 19728,
-"devi_stops_1500m": 5,
+"lat": 28.657576,
+"lon": 77.236595,
+"demand": 39199,
+"devi_stops_1500m": 0,
 "devi_routes_500m": [],
-"bus_trips_1km": 1769,
-"bus_routes_500m": 21,
-"buildings_2km": 2804,
-"buildings_without_devi": 2946,
-"devi_covered_share": 0.38,
-"footprint_m2": 374,
-"poi_1km": 60,
-"neighbourhoods": [
-"Shri Ram Nagar",
-"B Block",
-"C Block",
-"Vivek Vihar Police Residential Area",
-"Block A",
-"Pocket A",
-"Pocket F",
-"Block B Yojana Vihar"
-],
-"score": 0.618,
-"bus_gap": 0.93
+"bus_trips_1km": 39796,
+"bus_routes_500m": 91,
+"buildings_2km": 1715,
+"buildings_without_devi": 1759,
+"devi_covered_share": 0.28,
+"footprint_m2": 367,
+"poi_1km": 186,
+"neighbourhoods": [],
+"score": 0.621,
+"bus_gap": 0.59
 },
 {
 "id": 77,
@@ -1782,8 +1815,8 @@
 "7-A",
 "15-B"
 ],
-"score": 0.608,
-"bus_gap": 0.31
+"score": 0.606,
+"bus_gap": 0.3
 },
 {
 "id": 11,
@@ -1815,7 +1848,7 @@
 "4-C",
 "68"
 ],
-"score": 0.602,
+"score": 0.605,
 "bus_gap": 0.84
 },
 {
@@ -1886,7 +1919,7 @@
 "Jia Sarai"
 ],
 "score": 0.595,
-"bus_gap": 0.68
+"bus_gap": 0.67
 },
 {
 "id": 93,
@@ -1918,7 +1951,7 @@
 "Government of Nepal Staff Quarters",
 "Travancore House"
 ],
-"score": 0.595,
+"score": 0.594,
 "bus_gap": 0.63
 },
 {
@@ -1985,8 +2018,8 @@
 "E Block, East of Kailash",
 "L - II"
 ],
-"score": 0.576,
-"bus_gap": 0.36
+"score": 0.574,
+"bus_gap": 0.35
 },
 {
 "id": 13,
@@ -2019,7 +2052,7 @@
 "Shree Nagar",
 "Block-A Ashok Vihar Phase-3"
 ],
-"score": 0.573,
+"score": 0.572,
 "bus_gap": 0.41
 },
 {
@@ -2058,8 +2091,8 @@
 "Govt Type 4S Quarter Colony",
 "Nivedita Kunj"
 ],
-"score": 0.57,
-"bus_gap": 0.53
+"score": 0.569,
+"bus_gap": 0.52
 },
 {
 "id": 129,
@@ -2162,8 +2195,8 @@
 "Okhla Railway Colony",
 "Sri Niwas Puri Residential Building"
 ],
-"score": 0.565,
-"bus_gap": 0.34
+"score": 0.564,
+"bus_gap": 0.33
 },
 {
 "id": 38,
@@ -2193,7 +2226,7 @@
 "Neelkanth Apartments",
 "SSI Jhuggi"
 ],
-"score": 0.563,
+"score": 0.562,
 "bus_gap": 0.68
 },
 {
@@ -2263,43 +2296,6 @@
 ],
 "score": 0.557,
 "bus_gap": 0.73
-},
-{
-"id": 40,
-"name": "Adarsh Nagar",
-"lines": [
-"YELLOW"
-],
-"lat": 28.696377,
-"lon": 77.208809,
-"demand": 21049,
-"devi_stops_1500m": 17,
-"devi_routes_500m": [
-"D-0002(+)",
-"D-0002(-)",
-"D-0002STL",
-"D-0005",
-"D-2001"
-],
-"bus_trips_1km": 36524,
-"bus_routes_500m": 135,
-"buildings_2km": 4519,
-"buildings_without_devi": 3083,
-"devi_covered_share": 0.55,
-"footprint_m2": 264,
-"poi_1km": 749,
-"neighbourhoods": [
-"Reids Line Delhi University Staff Flats",
-"Miranda House Staff Quarters",
-"Riviera Apartments",
-"Miranda House Teachers' Flats",
-"PWD Staff Quaters",
-"Cavalry Lane Staff Flats",
-"University Road Staff Flats",
-"Vallabhbhai Patel Chest Institute Flats"
-],
-"score": 0.557,
-"bus_gap": 0.3
 },
 {
 "id": 1,
@@ -2395,7 +2391,7 @@
 "Dharma Apartments",
 "Una Apartment"
 ],
-"score": 0.548,
+"score": 0.547,
 "bus_gap": 0.48
 },
 {
@@ -2428,8 +2424,8 @@
 "Bangali Basti (CD Park)",
 "C Block Jhuggi"
 ],
-"score": 0.542,
-"bus_gap": 0.67
+"score": 0.541,
+"bus_gap": 0.66
 },
 {
 "id": 215,
@@ -2488,7 +2484,43 @@
 "Government of Nepal Staff Quarters"
 ],
 "score": 0.535,
-"bus_gap": 0.49
+"bus_gap": 0.48
+},
+{
+"id": 76,
+"name": "Preet Vihar",
+"lines": [
+"BLUE"
+],
+"lat": 28.641352,
+"lon": 77.295158,
+"demand": 20715,
+"devi_stops_1500m": 30,
+"devi_routes_500m": [
+"D-006",
+"D-4404(+)",
+"D-4404(-)",
+"D-4502"
+],
+"bus_trips_1km": 19697,
+"bus_routes_500m": 63,
+"buildings_2km": 7279,
+"buildings_without_devi": 2540,
+"devi_covered_share": 0.74,
+"footprint_m2": 208,
+"poi_1km": 216,
+"neighbourhoods": [
+"Gagan Vihar",
+"Trilok Apartments",
+"Nav Kranti Apartments",
+"Mayfair Apartment",
+"Friends Apartments",
+"Saraswati Apartments",
+"Pharma Apartments",
+"Sahyadri Apartment"
+],
+"score": 0.535,
+"bus_gap": 0.56
 },
 {
 "id": 57,
@@ -2526,44 +2558,8 @@
 "Gulmohar Enclave",
 "Shalimar Apartments"
 ],
-"score": 0.535,
+"score": 0.534,
 "bus_gap": 0.43
-},
-{
-"id": 76,
-"name": "Preet Vihar",
-"lines": [
-"BLUE"
-],
-"lat": 28.641352,
-"lon": 77.295158,
-"demand": 20715,
-"devi_stops_1500m": 30,
-"devi_routes_500m": [
-"D-006",
-"D-4404(+)",
-"D-4404(-)",
-"D-4502"
-],
-"bus_trips_1km": 19697,
-"bus_routes_500m": 63,
-"buildings_2km": 7279,
-"buildings_without_devi": 2540,
-"devi_covered_share": 0.74,
-"footprint_m2": 208,
-"poi_1km": 216,
-"neighbourhoods": [
-"Gagan Vihar",
-"Trilok Apartments",
-"Nav Kranti Apartments",
-"Mayfair Apartment",
-"Friends Apartments",
-"Saraswati Apartments",
-"Pharma Apartments",
-"Sahyadri Apartment"
-],
-"score": 0.535,
-"bus_gap": 0.57
 },
 {
 "id": 17,
@@ -2593,8 +2589,8 @@
 "Rajdhani Enclave",
 "Antriksh Apartments"
 ],
-"score": 0.53,
-"bus_gap": 0.29
+"score": 0.529,
+"bus_gap": 0.28
 },
 {
 "id": 42,
@@ -2624,47 +2620,8 @@
 "Reids Line Delhi University Staff Flats",
 "Kabir Nagar JJ Colony"
 ],
-"score": 0.53,
-"bus_gap": 0.52
-},
-{
-"id": 78,
-"name": "Laxmi Nagar",
-"lines": [
-"BLUE"
-],
-"lat": 28.629843,
-"lon": 77.276428,
-"demand": 59756,
-"devi_stops_1500m": 38,
-"devi_routes_500m": [
-"D-006",
-"D-018",
-"D-4404(+)",
-"D-4404(-)",
-"D-4501",
-"D-5401",
-"D-5403"
-],
-"bus_trips_1km": 70025,
-"bus_routes_500m": 132,
-"buildings_2km": 4299,
-"buildings_without_devi": 478,
-"devi_covered_share": 0.92,
-"footprint_m2": 163,
-"poi_1km": 378,
-"neighbourhoods": [
-"Vidyut Vihar",
-"Deshbandhu Society",
-"Dhruva Apartments",
-"Sadbhavna Apartments",
-"Navkala Apartments",
-"Dharma Apartments",
-"Una Apartment",
-"Aditi Apartments"
-],
 "score": 0.529,
-"bus_gap": 0.56
+"bus_gap": 0.52
 },
 {
 "id": 114,
@@ -2733,29 +2690,42 @@
 "bus_gap": 0.71
 },
 {
-"id": 159,
-"name": "Jama Masjid",
+"id": 78,
+"name": "Laxmi Nagar",
 "lines": [
-"VIOLET"
+"BLUE"
 ],
-"lat": 28.650393,
-"lon": 77.237556,
-"demand": 25877,
-"devi_stops_1500m": 5,
-"devi_routes_500m": [],
-"bus_trips_1km": 27376,
-"bus_routes_500m": 72,
-"buildings_2km": 1758,
-"buildings_without_devi": 1748,
-"devi_covered_share": 0.31,
-"footprint_m2": 385,
-"poi_1km": 210,
+"lat": 28.629843,
+"lon": 77.276428,
+"demand": 59756,
+"devi_stops_1500m": 38,
+"devi_routes_500m": [
+"D-006",
+"D-018",
+"D-4404(+)",
+"D-4404(-)",
+"D-4501",
+"D-5401",
+"D-5403"
+],
+"bus_trips_1km": 70025,
+"bus_routes_500m": 132,
+"buildings_2km": 4299,
+"buildings_without_devi": 478,
+"devi_covered_share": 0.92,
+"footprint_m2": 163,
+"poi_1km": 378,
 "neighbourhoods": [
-"Pocket - B",
-"Unique Identification Authority Of India Residential Complex",
-"Thompson Road Railway Colony"
+"Vidyut Vihar",
+"Deshbandhu Society",
+"Dhruva Apartments",
+"Sadbhavna Apartments",
+"Navkala Apartments",
+"Dharma Apartments",
+"Una Apartment",
+"Aditi Apartments"
 ],
-"score": 0.524,
+"score": 0.528,
 "bus_gap": 0.55
 },
 {
@@ -2788,8 +2758,34 @@
 "Inder Enclave",
 "Virat Apartments"
 ],
-"score": 0.523,
+"score": 0.524,
 "bus_gap": 0.51
+},
+{
+"id": 159,
+"name": "Jama Masjid",
+"lines": [
+"VIOLET"
+],
+"lat": 28.650393,
+"lon": 77.237556,
+"demand": 25877,
+"devi_stops_1500m": 5,
+"devi_routes_500m": [],
+"bus_trips_1km": 27376,
+"bus_routes_500m": 72,
+"buildings_2km": 1758,
+"buildings_without_devi": 1748,
+"devi_covered_share": 0.31,
+"footprint_m2": 385,
+"poi_1km": 210,
+"neighbourhoods": [
+"Pocket - B",
+"Unique Identification Authority Of India Residential Complex",
+"Thompson Road Railway Colony"
+],
+"score": 0.523,
+"bus_gap": 0.54
 },
 {
 "id": 113,
@@ -2824,7 +2820,7 @@
 "Sewak Park Extn"
 ],
 "score": 0.515,
-"bus_gap": 0.44
+"bus_gap": 0.43
 },
 {
 "id": 179,
@@ -2854,7 +2850,7 @@
 "JB"
 ],
 "score": 0.511,
-"bus_gap": 0.33
+"bus_gap": 0.32
 },
 {
 "id": 30,
@@ -2884,8 +2880,8 @@
 "Balvinder Apartments",
 "Triveni Apartments"
 ],
-"score": 0.507,
-"bus_gap": 0.35
+"score": 0.505,
+"bus_gap": 0.34
 },
 {
 "id": 204,
@@ -2923,8 +2919,8 @@
 "Govt Type 4S Quarter Colony",
 "Nivedita Kunj"
 ],
-"score": 0.506,
-"bus_gap": 0.4
+"score": 0.505,
+"bus_gap": 0.39
 },
 {
 "id": 51,
@@ -2960,42 +2956,6 @@
 ],
 "score": 0.504,
 "bus_gap": 0.26
-},
-{
-"id": 206,
-"name": "South Extension",
-"lines": [
-"PINK"
-],
-"lat": 28.5686,
-"lon": 77.219818,
-"demand": 34488,
-"devi_stops_1500m": 29,
-"devi_routes_500m": [
-"D-008",
-"D-022",
-"D-030",
-"D-042"
-],
-"bus_trips_1km": 68196,
-"bus_routes_500m": 98,
-"buildings_2km": 5546,
-"buildings_without_devi": 1491,
-"devi_covered_share": 0.85,
-"footprint_m2": 337,
-"poi_1km": 668,
-"neighbourhoods": [
-"Shalimar Apartments",
-"Rajya Sabha Awas",
-"Shubhanchal Working Women Hostel",
-"Central Government Residential Complex Thyagraj Nagar",
-"Government Quarters",
-"lodhi railway colony",
-"Sewa Nagar Railway Colony",
-"Defence Colony Police Quarters"
-],
-"score": 0.504,
-"bus_gap": 0.24
 },
 {
 "id": 131,
@@ -3035,8 +2995,44 @@
 "Sri Niwas Puri Residential Building",
 "E Block, East of Kailash"
 ],
-"score": 0.502,
+"score": 0.504,
 "bus_gap": 0.06
+},
+{
+"id": 206,
+"name": "South Extension",
+"lines": [
+"PINK"
+],
+"lat": 28.5686,
+"lon": 77.219818,
+"demand": 34488,
+"devi_stops_1500m": 29,
+"devi_routes_500m": [
+"D-008",
+"D-022",
+"D-030",
+"D-042"
+],
+"bus_trips_1km": 68196,
+"bus_routes_500m": 98,
+"buildings_2km": 5546,
+"buildings_without_devi": 1491,
+"devi_covered_share": 0.85,
+"footprint_m2": 337,
+"poi_1km": 668,
+"neighbourhoods": [
+"Shalimar Apartments",
+"Rajya Sabha Awas",
+"Shubhanchal Working Women Hostel",
+"Central Government Residential Complex Thyagraj Nagar",
+"Government Quarters",
+"lodhi railway colony",
+"Sewa Nagar Railway Colony",
+"Defence Colony Police Quarters"
+],
+"score": 0.504,
+"bus_gap": 0.24
 },
 {
 "id": 127,
@@ -3069,8 +3065,8 @@
 "Shalimar Apartments",
 "Central Government Residential Complex Thyagraj Nagar"
 ],
-"score": 0.501,
-"bus_gap": 0.42
+"score": 0.5,
+"bus_gap": 0.41
 },
 {
 "id": 218,
@@ -3122,7 +3118,7 @@
 "Narwana Apartments",
 "Pharma Apartments"
 ],
-"score": 0.494,
+"score": 0.493,
 "bus_gap": 0.42
 },
 {
@@ -3259,8 +3255,89 @@
 "Pocket 14",
 "Jasola Janata flats"
 ],
-"score": 0.485,
-"bus_gap": 0.58
+"score": 0.484,
+"bus_gap": 0.57
+},
+{
+"id": 100,
+"name": "Kirti Nagar",
+"lines": [
+"BLUE",
+"GREEN"
+],
+"lat": 28.655773,
+"lon": 77.148499,
+"demand": 18522,
+"devi_stops_1500m": 14,
+"devi_routes_500m": [
+"D-6001",
+"D-6603"
+],
+"bus_trips_1km": 72200,
+"bus_routes_500m": 89,
+"buildings_2km": 4175,
+"buildings_without_devi": 3005,
+"devi_covered_share": 0.53,
+"footprint_m2": 313,
+"poi_1km": 53,
+"neighbourhoods": [],
+"score": 0.48,
+"bus_gap": 0.04
+},
+{
+"id": 65,
+"name": "Ghitorni",
+"lines": [
+"YELLOW"
+],
+"lat": 28.49383,
+"lon": 77.149071,
+"demand": 16120,
+"devi_stops_1500m": 6,
+"devi_routes_500m": [
+"D-7103"
+],
+"bus_trips_1km": 2271,
+"bus_routes_500m": 8,
+"buildings_2km": 1769,
+"buildings_without_devi": 2108,
+"devi_covered_share": 0.39,
+"footprint_m2": 306,
+"poi_1km": 9,
+"neighbourhoods": [],
+"score": 0.477,
+"bus_gap": 0.87
+},
+{
+"id": 107,
+"name": "Janak Puri East",
+"lines": [
+"BLUE"
+],
+"lat": 28.633121,
+"lon": 77.086578,
+"demand": 22051,
+"devi_stops_1500m": 10,
+"devi_routes_500m": [],
+"bus_trips_1km": 22784,
+"bus_routes_500m": 53,
+"buildings_2km": 4649,
+"buildings_without_devi": 1726,
+"devi_covered_share": 0.79,
+"footprint_m2": 292,
+"poi_1km": 46,
+"neighbourhoods": [
+"Nangli Jalib",
+"Ganesh Nagar",
+"New Mahavir Nagar",
+"B2A",
+"B2B",
+"B1A",
+"Krishna Park Extension",
+"Vikas Kunj"
+],
+"score": 0.477,
+"bus_gap": 0.53
 },
 {
 "id": 223,
@@ -3295,89 +3372,8 @@
 "NCRTC Residences",
 "Jangpura Extension"
 ],
-"score": 0.479,
-"bus_gap": 0.39
-},
-{
-"id": 107,
-"name": "Janak Puri East",
-"lines": [
-"BLUE"
-],
-"lat": 28.633121,
-"lon": 77.086578,
-"demand": 22051,
-"devi_stops_1500m": 10,
-"devi_routes_500m": [],
-"bus_trips_1km": 22784,
-"bus_routes_500m": 53,
-"buildings_2km": 4649,
-"buildings_without_devi": 1726,
-"devi_covered_share": 0.79,
-"footprint_m2": 292,
-"poi_1km": 46,
-"neighbourhoods": [
-"Nangli Jalib",
-"Ganesh Nagar",
-"New Mahavir Nagar",
-"B2A",
-"B2B",
-"B1A",
-"Krishna Park Extension",
-"Vikas Kunj"
-],
-"score": 0.478,
-"bus_gap": 0.53
-},
-{
-"id": 65,
-"name": "Ghitorni",
-"lines": [
-"YELLOW"
-],
-"lat": 28.49383,
-"lon": 77.149071,
-"demand": 16120,
-"devi_stops_1500m": 6,
-"devi_routes_500m": [
-"D-7103"
-],
-"bus_trips_1km": 2271,
-"bus_routes_500m": 8,
-"buildings_2km": 1769,
-"buildings_without_devi": 2108,
-"devi_covered_share": 0.39,
-"footprint_m2": 306,
-"poi_1km": 9,
-"neighbourhoods": [],
 "score": 0.477,
-"bus_gap": 0.87
-},
-{
-"id": 100,
-"name": "Kirti Nagar",
-"lines": [
-"BLUE",
-"GREEN"
-],
-"lat": 28.655773,
-"lon": 77.148499,
-"demand": 18522,
-"devi_stops_1500m": 14,
-"devi_routes_500m": [
-"D-6001",
-"D-6603"
-],
-"bus_trips_1km": 72200,
-"bus_routes_500m": 89,
-"buildings_2km": 4175,
-"buildings_without_devi": 3005,
-"devi_covered_share": 0.53,
-"footprint_m2": 313,
-"poi_1km": 53,
-"neighbourhoods": [],
-"score": 0.477,
-"bus_gap": 0.04
+"bus_gap": 0.38
 },
 {
 "id": 158,
@@ -3406,7 +3402,7 @@
 "Thompson Road Railway Colony",
 "Nilgiri Apartments"
 ],
-"score": 0.477,
+"score": 0.476,
 "bus_gap": 0.64
 },
 {
@@ -3554,7 +3550,7 @@
 "Saraswati Kunj",
 "Pocket E"
 ],
-"score": 0.444,
+"score": 0.443,
 "bus_gap": 0.62
 },
 {
@@ -3694,8 +3690,8 @@
 "Delhi Police Residential Complex",
 "Govt Type 4S Quarter Colony"
 ],
-"score": 0.438,
-"bus_gap": 0.3
+"score": 0.436,
+"bus_gap": 0.29
 },
 {
 "id": 31,
@@ -3764,8 +3760,8 @@
 "Block 13",
 "Block 8"
 ],
-"score": 0.432,
-"bus_gap": 0.48
+"score": 0.431,
+"bus_gap": 0.47
 },
 {
 "id": 135,
@@ -3796,8 +3792,8 @@
 "Jasola Sfs Flats",
 "Varda Estate"
 ],
-"score": 0.429,
-"bus_gap": 0.64
+"score": 0.428,
+"bus_gap": 0.63
 },
 {
 "id": 213,
@@ -3820,8 +3816,8 @@
 "neighbourhoods": [
 "Shri Ram Nagar"
 ],
-"score": 0.425,
-"bus_gap": 0.43
+"score": 0.426,
+"bus_gap": 0.42
 },
 {
 "id": 162,
@@ -4003,8 +3999,8 @@
 "Sarita Vihar Pocket A",
 "Sarita Vihar Pocket C"
 ],
-"score": 0.388,
-"bus_gap": 0.66
+"score": 0.387,
+"bus_gap": 0.65
 },
 {
 "id": 167,
@@ -4073,7 +4069,7 @@
 "Sunview Apartments",
 "Hilansh Apartments"
 ],
-"score": 0.383,
+"score": 0.382,
 "bus_gap": 0.4
 },
 {
@@ -4165,8 +4161,8 @@
 "Saraswati Ganga Yamuna",
 "Travancore House"
 ],
-"score": 0.379,
-"bus_gap": 0.36
+"score": 0.377,
+"bus_gap": 0.35
 },
 {
 "id": 183,
@@ -4230,7 +4226,7 @@
 "Sarita Vihar Pocket A"
 ],
 "score": 0.37,
-"bus_gap": 0.52
+"bus_gap": 0.51
 },
 {
 "id": 224,
@@ -4260,8 +4256,8 @@
 "Metro View Apartment Pocket-4",
 "Hindustan Times Apartments"
 ],
-"score": 0.369,
-"bus_gap": 0.69
+"score": 0.368,
+"bus_gap": 0.68
 },
 {
 "id": 188,
@@ -4367,33 +4363,8 @@
 "Jasola Heights",
 "Jasola Janata flats"
 ],
-"score": 0.348,
-"bus_gap": 0.47
-},
-{
-"id": 5,
-"name": "Welcome",
-"lines": [
-"PINK",
-"RED"
-],
-"lat": 28.671986,
-"lon": 77.277931,
-"demand": 17322,
-"devi_stops_1500m": 4,
-"devi_routes_500m": [],
-"bus_trips_1km": 22482,
-"bus_routes_500m": 67,
-"buildings_2km": 1406,
-"buildings_without_devi": 1376,
-"devi_covered_share": 0.41,
-"footprint_m2": 219,
-"poi_1km": 21,
-"neighbourhoods": [
-"Shri Ram Nagar"
-],
-"score": 0.345,
-"bus_gap": 0.38
+"score": 0.347,
+"bus_gap": 0.46
 },
 {
 "id": 122,
@@ -4432,6 +4403,31 @@
 "bus_gap": 0.2
 },
 {
+"id": 5,
+"name": "Welcome",
+"lines": [
+"PINK",
+"RED"
+],
+"lat": 28.671986,
+"lon": 77.277931,
+"demand": 17322,
+"devi_stops_1500m": 4,
+"devi_routes_500m": [],
+"bus_trips_1km": 22482,
+"bus_routes_500m": 67,
+"buildings_2km": 1406,
+"buildings_without_devi": 1376,
+"devi_covered_share": 0.41,
+"footprint_m2": 219,
+"poi_1km": 21,
+"neighbourhoods": [
+"Shri Ram Nagar"
+],
+"score": 0.343,
+"bus_gap": 0.37
+},
+{
 "id": 216,
 "name": "Gokulpuri",
 "lines": [
@@ -4455,7 +4451,7 @@
 "neighbourhoods": [
 "CHITRAKOOT"
 ],
-"score": 0.343,
+"score": 0.342,
 "bus_gap": 0.65
 },
 {
@@ -4480,7 +4476,7 @@
 "footprint_m2": 483,
 "poi_1km": 6,
 "neighbourhoods": [],
-"score": 0.341,
+"score": 0.34,
 "bus_gap": 0.66
 },
 {
@@ -4647,7 +4643,7 @@
 "B Block, Munirka DDA Flats"
 ],
 "score": 0.327,
-"bus_gap": 0.65
+"bus_gap": 0.64
 },
 {
 "id": 86,
@@ -4718,37 +4714,6 @@
 "bus_gap": 0.75
 },
 {
-"id": 45,
-"name": "Vidhan Sabha",
-"lines": [
-"YELLOW"
-],
-"lat": 28.687845,
-"lon": 77.221626,
-"demand": 13715,
-"devi_stops_1500m": 11,
-"devi_routes_500m": [],
-"bus_trips_1km": 11731,
-"bus_routes_500m": 69,
-"buildings_2km": 2922,
-"buildings_without_devi": 1188,
-"devi_covered_share": 0.72,
-"footprint_m2": 481,
-"poi_1km": 176,
-"neighbourhoods": [
-"Delhi Police Housing Colony",
-"University Road Staff Flats",
-"Cavalry Lane Staff Flats",
-"Parsvanath's La Tropicana",
-"Miranda House Teachers' Flats",
-"Riviera Apartments",
-"Vallabhbhai Patel Chest Institute Flats",
-"Ramjas College Teachers Flat"
-],
-"score": 0.304,
-"bus_gap": 0.54
-},
-{
 "id": 26,
 "name": "Maharaja Surajmal Stadium",
 "lines": [
@@ -4778,8 +4743,39 @@
 "Venus Apartments",
 "Vidya Apartment"
 ],
-"score": 0.302,
+"score": 0.304,
 "bus_gap": 0.01
+},
+{
+"id": 45,
+"name": "Vidhan Sabha",
+"lines": [
+"YELLOW"
+],
+"lat": 28.687845,
+"lon": 77.221626,
+"demand": 13715,
+"devi_stops_1500m": 11,
+"devi_routes_500m": [],
+"bus_trips_1km": 11731,
+"bus_routes_500m": 69,
+"buildings_2km": 2922,
+"buildings_without_devi": 1188,
+"devi_covered_share": 0.72,
+"footprint_m2": 481,
+"poi_1km": 176,
+"neighbourhoods": [
+"Delhi Police Housing Colony",
+"University Road Staff Flats",
+"Cavalry Lane Staff Flats",
+"Parsvanath's La Tropicana",
+"Miranda House Teachers' Flats",
+"Riviera Apartments",
+"Vallabhbhai Patel Chest Institute Flats",
+"Ramjas College Teachers Flat"
+],
+"score": 0.303,
+"bus_gap": 0.53
 },
 {
 "id": 123,
@@ -4885,8 +4881,8 @@
 "footprint_m2": 100,
 "poi_1km": 4,
 "neighbourhoods": [],
-"score": 0.282,
-"bus_gap": 0.35
+"score": 0.28,
+"bus_gap": 0.34
 },
 {
 "id": 46,
@@ -4950,8 +4946,8 @@
 "Block 9",
 "Meteorological Housing Complex"
 ],
-"score": 0.275,
-"bus_gap": 0.59
+"score": 0.274,
+"bus_gap": 0.58
 },
 {
 "id": 214,
@@ -4974,7 +4970,7 @@
 "footprint_m2": 168,
 "poi_1km": 16,
 "neighbourhoods": [],
-"score": 0.268,
+"score": 0.267,
 "bus_gap": 0.59
 },
 {
@@ -5249,7 +5245,7 @@
 "footprint_m2": 1143,
 "poi_1km": 2,
 "neighbourhoods": [],
-"score": 0.229,
+"score": 0.228,
 "bus_gap": 0.54
 },
 {
@@ -5372,8 +5368,8 @@
 "Aastha Complex",
 "Maude Lines"
 ],
-"score": 0.199,
-"bus_gap": 0.37
+"score": 0.197,
+"bus_gap": 0.36
 },
 {
 "id": 124,
@@ -5405,7 +5401,7 @@
 "Sangli Apartments",
 "Block 16"
 ],
-"score": 0.196,
+"score": 0.195,
 "bus_gap": 0.29
 },
 {
@@ -5442,7 +5438,7 @@
 "Block 16",
 "Rail Coach Factory Residential Flats"
 ],
-"score": 0.192,
+"score": 0.191,
 "bus_gap": 0.6
 },
 {
@@ -5467,7 +5463,7 @@
 "footprint_m2": 428,
 "poi_1km": 2,
 "neighbourhoods": [],
-"score": 0.192,
+"score": 0.189,
 "bus_gap": 0.57
 },
 {
@@ -5500,38 +5496,6 @@
 ],
 "score": 0.179,
 "bus_gap": 0.22
-},
-{
-"id": 185,
-"name": "Panchsheel Park",
-"lines": [
-"MAGENTA"
-],
-"lat": 28.542339,
-"lon": 77.220512,
-"demand": 10119,
-"devi_stops_1500m": 25,
-"devi_routes_500m": [
-"D-028",
-"D-032",
-"D-7702"
-],
-"bus_trips_1km": 13280,
-"bus_routes_500m": 26,
-"buildings_2km": 6760,
-"buildings_without_devi": 876,
-"devi_covered_share": 0.92,
-"footprint_m2": 216,
-"poi_1km": 250,
-"neighbourhoods": [
-"DDA Flats",
-"Panchsheel Vihar",
-"Saket Court Residential Complex",
-"hg",
-"j"
-],
-"score": 0.171,
-"bus_gap": 0.31
 },
 {
 "id": 203,
@@ -5594,8 +5558,40 @@
 "Jasola Heights",
 "Varda Estate"
 ],
-"score": 0.17,
-"bus_gap": 0.41
+"score": 0.169,
+"bus_gap": 0.4
+},
+{
+"id": 185,
+"name": "Panchsheel Park",
+"lines": [
+"MAGENTA"
+],
+"lat": 28.542339,
+"lon": 77.220512,
+"demand": 10119,
+"devi_stops_1500m": 25,
+"devi_routes_500m": [
+"D-028",
+"D-032",
+"D-7702"
+],
+"bus_trips_1km": 13280,
+"bus_routes_500m": 26,
+"buildings_2km": 6760,
+"buildings_without_devi": 876,
+"devi_covered_share": 0.92,
+"footprint_m2": 216,
+"poi_1km": 250,
+"neighbourhoods": [
+"DDA Flats",
+"Panchsheel Vihar",
+"Saket Court Residential Complex",
+"hg",
+"j"
+],
+"score": 0.169,
+"bus_gap": 0.3
 },
 {
 "id": 239,
@@ -5739,8 +5735,8 @@
 "footprint_m2": 780,
 "poi_1km": 0,
 "neighbourhoods": [],
-"score": 0.086,
-"bus_gap": 0.38
+"score": 0.084,
+"bus_gap": 0.37
 },
 {
 "id": 90,
@@ -5778,24 +5774,21 @@
 "lines": [
 "GREEN"
 ],
-"lat": 28.68396,
-"lon": 76.989822,
+"lat": 28.683719,
+"lon": 77.01251,
 "demand": 5010,
-"devi_stops_1500m": 8,
-"devi_routes_500m": [
-"D-2601",
-"D-3601"
-],
-"bus_trips_1km": 4285,
-"bus_routes_500m": 19,
-"buildings_2km": 20,
-"buildings_without_devi": 23,
-"devi_covered_share": 0.15,
-"footprint_m2": 293,
-"poi_1km": 1,
+"devi_stops_1500m": 1,
+"devi_routes_500m": [],
+"bus_trips_1km": 1876,
+"bus_routes_500m": 28,
+"buildings_2km": 38,
+"buildings_without_devi": 36,
+"devi_covered_share": 0.36,
+"footprint_m2": 1499,
+"poi_1km": 0,
 "neighbourhoods": [],
-"score": 0.057,
-"bus_gap": 0.28
+"score": 0.077,
+"bus_gap": 0.38
 },
 {
 "id": 198,
@@ -5816,7 +5809,7 @@
 "footprint_m2": 567,
 "poi_1km": 1,
 "neighbourhoods": [],
-"score": 0.03,
+"score": 0.028,
 "bus_gap": 0.14
 },
 {

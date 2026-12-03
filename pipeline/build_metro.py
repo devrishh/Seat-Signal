@@ -38,6 +38,9 @@ import pandas as pd
 from rapidfuzz import fuzz, process
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from backend.metro import fix_positions, walk_links      # the app's station fixes and walking links  # noqa: E402
+
 W = ROOT / "work" / "metro"
 G = W / "dmrc_gtfs"
 
@@ -110,6 +113,7 @@ def network():
             if info.service_id == "weekday":
                 tph[e][(dep[k] // 3600) % 24] += 1
     edges = {e: float(np.median(v)) for e, v in run.items()}
+    fix_positions(stations, lambda a, b: next(t for (_, p, q), t in edges.items() if (p, q) == (a, b)))
     # the public timetable lists some directions with far fewer trains than the other (the Red
     # Line's Rithala - Dilshad Garden trains are mostly missing), though metro lines run the same
     # service both ways: each stretch takes the fuller of its two directions
@@ -223,10 +227,12 @@ def ipf(seed, rows, cols, iters=40):
 
 
 # ---------------------------------------------------------------- 5. quickest paths
-def paths(sids, edges):
+def paths(sids, edges, walks=()):
     adj = defaultdict(list)
     for (line, u, v), t in edges.items():
         adj[u].append((v, line, t))
+    for a, b, t, _ in walks:                    # walkways between stations: a change of line, no train
+        adj[a].append((b, "WALK", t)); adj[b].append((a, "WALK", t))
     out = {}
     for s in sids:
         # state: (station, line); a change of line at a station costs CHANGE_MIN
@@ -238,7 +244,7 @@ def paths(sids, edges):
                 continue
             best[(u, line)] = (t, path)
             for v, l2, dt in adj[u]:
-                pen = CHANGE_MIN if (line is not None and l2 != line) else 0.0
+                pen = CHANGE_MIN if (line is not None and l2 != line and l2 != "WALK") else 0.0
                 if (v, l2) not in best:
                     heapq.heappush(pq, (t + dt + pen, v, l2, path + ((l2, u, v, t + pen),)))
         per = {}
@@ -259,7 +265,7 @@ def main():
     P = M / np.maximum(M.sum(1, keepdims=True), 1)          # where each station's riders go
     print(f"stations {len(stations)}, stretches {len(edges)}, gate codes matched {len(code_to)}/{len(report)}",
           file=sys.stderr)
-    qp = paths(sids, edges)
+    qp = paths(sids, edges, walk_links(stations))
 
     E = {dt: np.zeros((len(sids), 24)) for dt in (0, 1, 2)}
     X = {dt: np.zeros((len(sids), 24)) for dt in (0, 1, 2)}
@@ -282,6 +288,8 @@ def main():
                 tt, path = per[d]
                 tt_pair[i * n + j] = tt
                 for (line, u, v, t0) in path:
+                    if line == "WALK":
+                        continue
                     P_pair.append(i * n + j); P_edge.append(eix[(line, u, v)]); P_t0.append(t0)
     P_pair, P_edge, P_t0 = np.array(P_pair), np.array(P_edge), np.array(P_t0)
     has = np.isfinite(tt_pair)

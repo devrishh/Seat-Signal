@@ -20,6 +20,13 @@ FARE_KM = (2, 5, 12, 21, 32)                      # DMRC fare slabs from 25 Aug 
 FARE_WEEK = (11, 21, 32, 43, 54, 64)              # Monday to Saturday
 FARE_SUNDAY = (11, 11, 21, 32, 43, 54)            # Sundays and national holidays
 WALK_LINK_KM = 0.45       # stations this close but on separate networks are linked by a walk
+# DMRC's timetable places these beyond a neighbour along their own line (order check: each was farther
+# from one neighbour than the two neighbours are from each other); each is put back between them.
+MISPLACED = (("Mundka Industrial Area (M.I.A)", "Mundka", "Ghevra Metro station"),
+             ("Adarsh Nagar", "Jahangirpuri", "Azadpur"), ("Rajendra Place", "Karol Bagh", "Patel Nagar"))
+# DMRC interchanges by walkway between stations further apart than WALK_LINK_KM (the only two among
+# all stations of different lines within 1.5 km; the rest are separate stations, so stay unlinked)
+INTERCHANGES = (("Punjabi Bagh", "Punjabi Bagh West"), ("Dhaula Kuan", "Durgabai Deshmukh South Campus"))
 WALK_CHANGE = 3.0                                 # minutes to walk between platforms when changing lines
 
 
@@ -47,6 +54,32 @@ def _hav(a, b) -> float:
     return 2 * 6371 * math.asin(math.sqrt(h))
 
 
+def fix_positions(stations: dict, run) -> None:
+    """Put the MISPLACED stations back between their neighbours, as far along as the timetable's running
+    time says. stations: id -> station; run(a, b): minutes from station id a to b."""
+    by_name = {s["name"]: s for s in stations.values()}
+    for b, a, c in MISPLACED:
+        B, A, C = by_name[b], by_name[a], by_name[c]
+        f = run(A["id"], B["id"]) / (run(A["id"], B["id"]) + run(B["id"], C["id"]))
+        # shortcut: straight line between the neighbours; fine for these three straight stretches
+        B["lat"], B["lon"] = round(A["lat"] + f * (C["lat"] - A["lat"]), 6), round(A["lon"] + f * (C["lon"] - A["lon"]), 6)
+
+
+def walk_links(stations: dict) -> list[tuple[int, int, float, float]]:
+    """(id, id, minutes, km) for stations a short walk apart and the INTERCHANGES walkways."""
+    sts, out = list(stations.values()), []
+    for i, x in enumerate(sts):
+        for y in sts[i + 1:]:
+            km = _hav((x["lat"], x["lon"]), (y["lat"], y["lon"]))
+            if km <= WALK_LINK_KM:
+                out.append((x["id"], y["id"], km))
+    by_name = {s["name"]: s for s in stations.values()}
+    for a, b in INTERCHANGES:
+        x, y = by_name[a], by_name[b]
+        out.append((x["id"], y["id"], _hav((x["lat"], x["lon"]), (y["lat"], y["lon"]))))
+    return [(a, b, max(3.0, km * 15 + 2), km) for a, b, km in out]
+
+
 def _norm(x: str) -> str:
     x = x.lower().replace("(rapid metro)", " rapid")
     x = re.sub(r"\bsector\b|\bsec\b", "sec", x)
@@ -64,6 +97,8 @@ class Metro:
         self.stations = {s["id"]: s for s in d["stations"]}
         self.lines = d["lines"]
         self.edges = {(e["line"], e["a"], e["b"]): e for e in d["edges"]}
+        # before distances and walking links use the positions (a no-op once metro.json has them)
+        fix_positions(self.stations, lambda a, b: next(e["min"] for (_, p, q), e in self.edges.items() if (p, q) == (a, b)))
         self.adj: dict[int, list] = {}
         for (line, a, b), e in self.edges.items():
             e["km"] = _hav((self.stations[a]["lat"], self.stations[a]["lon"]), (self.stations[b]["lat"], self.stations[b]["lon"])) * 1.08
@@ -75,14 +110,10 @@ class Metro:
         self.stations_by_name = {s["name"]: s["id"] for s in self.stations.values()}
         # stations of different lines a short walk apart (Noida Sector 52 and the Aqua Line's
         # Sector 51, the two Sikanderpurs): walking links, so trips can change between them
-        sts = list(self.stations.values())
-        for i, x in enumerate(sts):
-            for y in sts[i + 1:]:
-                km = _hav((x["lat"], x["lon"]), (y["lat"], y["lon"]))
-                if km <= WALK_LINK_KM:
-                    w = dict(min=max(3.0, km * 15 + 2), km=0.0, trains=[0] * 24, walk_m=int(round(km * 1000, -1)))
-                    self.adj.setdefault(x["id"], []).append((y["id"], "WALK", w))
-                    self.adj.setdefault(y["id"], []).append((x["id"], "WALK", w))
+        for a, b, mins, km in walk_links(self.stations):
+            w = dict(min=mins, km=0.0, trains=[0] * 24, walk_m=int(round(km * 1000, -1)))
+            self.adj.setdefault(a, []).append((b, "WALK", w))
+            self.adj.setdefault(b, []).append((a, "WALK", w))
         for k, ln in self.lines.items():
             ln["key"] = k
             ln["main"] = self._main_services(ln["services"])
