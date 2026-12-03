@@ -53,6 +53,7 @@ The repo runs on Vercel as it is: `index.py` points Vercel to the app, and `.ver
 
 ## What's in the app
 
+- **Home crowd card, bus or metro.** The crowd index card on the home page follows the Bus | Metro switch. For buses it is the network's riders on board against the busiest weekday half hour. For the metro (`/api/metro/pulse`) it is how full a typical rider's train is: each stretch's crowd index, weighted by how many ride it, on the same 0–100 bands. The two lists under it become the busiest and calmest metro lines.
 - **Live buses.** When you plan for now, each trip shows where the next bus is ("4 stops away, due in about 6 min"), and route pages show the buses on the route, from the Delhi Transport Stack GTFS-Realtime feed.
 - **A second opinion.** Each trip card also shows the Transport Stack ETA Calculator's ride time next to ours. On 77 real October rides ours was typically 2.4 minutes off and the calculator's 4.3.
 - **Plan a trip.** Pick two stops and a time. Each bus option shows when the bus reaches your stop (from the live feed when it can see the bus) and when you arrive, the trip time including waiting and any short walk, how often the bus comes, how crowded it usually is, your chance of a seat, the fare, and a map with each stretch coloured by crowding. Sort by fastest, calmest or cheapest. If leaving a little earlier or later is much calmer, it tells you.

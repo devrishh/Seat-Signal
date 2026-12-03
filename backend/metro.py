@@ -182,6 +182,24 @@ class Metro:
             out.append(dict(minute=m, **(best or {})))
         return out
 
+    def network_curve(self, d: int) -> list[int]:
+        """The metro's crowd index through the day: for each half hour, how full the trains are on the
+        stretches people ride, weighted by how many ride each one (so it reads as a typical rider's
+        train, on the same bands as the bus index)."""
+        if not hasattr(self, "_net"):
+            self._net = {}
+        if d not in self._net:
+            out = []
+            for m in range(15, 1440, 30):         # the middle of each half hour
+                tot = w = 0.0
+                for (line, a, b) in self.edges:
+                    c = self.crowd(line, a, b, m, d)
+                    if c and c["index"] is not None and c["riders"] > 0:
+                        tot += c["index"] * c["riders"]; w += c["riders"]
+                out.append(round(tot / w) if w else 0)
+            self._net[d] = out
+        return self._net[d]
+
     # ------------------------------------------------------------ trips
     def fare(self, km: float, d: int) -> int:
         k = sum(km > x for x in FARE_KM)

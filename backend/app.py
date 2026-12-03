@@ -1128,6 +1128,23 @@ def metro_lines(time: str | None = None, day: str | None = None):
     return [_metro_line_now(k, minute, d) for k in keys]
 
 
+@app.get("/api/metro/pulse")
+def metro_pulse(time: str | None = None, day: str | None = None):
+    """The home page's crowd card for the metro: the network index now and through the day, and the
+    lines busiest and calmest right now."""
+    _metro_on()
+    d = DAY.get(day or default_day(), 0)
+    minute = parse_time(time)
+    slot = (minute // 30) % 48
+    curve = METRO.network_curve(d)
+    lines = [x for x in metro_lines(time, day) if x["crowd"] is not None]
+    now = curve[slot]
+    return dict(slot=fmt(slot * 30), day=day or default_day(), network_index=now,
+                change=round(now - curve[(slot - 1) % 48], 1), level=level(now), curve=curve,
+                peak_time=fmt(int(np.argmax(curve)) * 30),
+                busiest=sorted(lines, key=lambda x: -x["crowd"])[:4], calmest=sorted(lines, key=lambda x: x["crowd"])[:4])
+
+
 @app.get("/api/metro/line/{key}")
 def metro_line(key: str, time: str | None = None, day: str | None = None):
     _metro_on()

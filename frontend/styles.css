@@ -1231,3 +1231,8 @@ html.mp-open, html.mp-open body { overflow: hidden; }
   .mp .leaflet-bottom.leaflet-left { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .mp, .mp-veh, .mp-foot, .mp-flag { animation: none; transition: none; } }
+
+/* the home crowd card while it changes between bus and metro */
+#live-card { transition: opacity 160ms ease; }
+#live-card.swapping { opacity: .45; }
+@media (prefers-reduced-motion: reduce) { #live-card { transition: none; } }

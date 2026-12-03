@@ -706,9 +706,15 @@ const mapKey = (extra = "") => `<div class="map-key t-caption">${LEVELS.map((l) 
 /* ================================================================= pages */
 
 /* What the citywide crowd level means for getting a seat, in plain words. */
-function comfortLine(lvl) {
+function comfortLine(lvl, metro = false) {
   const day = { weekday: "a weekday", saturday: "Saturday", sunday: "a Sunday or holiday" }[state.day];
   const when = state.live ? "right now" : `on ${day} at ${clock(state.minute)}`;
+  if (metro) return {
+    Comfortable: `Metro trains are quiet ${when}, so you have a good chance of getting a seat.`,
+    Moderate: `Metro trains are fairly busy ${when}. You may find a seat, but expect to stand on busy stretches.`,
+    Busy: `Metro trains are busy ${when}, so you'll probably stand for part of the way.`,
+    Packed: `Metro trains are packed ${when}. Expect to stand, or check a calmer time to travel.`,
+  }[lvl] || "";
   return {
     Comfortable: `Buses are quiet ${when}, so you have a good chance of getting a seat.`,
     Moderate: `Buses are fairly busy ${when}. You'll often get a seat, but not on every route.`,
@@ -747,27 +753,48 @@ async function pageHome() {
   const submit = wireOD("h");
   wireModeSlide($("#home-form"));
   $("#home-form").onsubmit = async (e) => { e.preventDefault(); const r = await submit(); if (r) location.hash = `#/plan?from=${enc(r.from.key)}&to=${enc(r.to.key)}${planMode === "metro" ? "&mode=metro" : ""}`; };
+  homePulse(greet);
+}
+/* The crowd card and the two lists under it follow the Bus | Metro choice: the bus network's index and
+   routes, or the metro's (how full a typical rider's train is) and its lines. */
+const pulseCache = new Map();
+async function homePulse(greet) {
+  if (greet) pulseCache.clear();                     // a fresh page asks again; switching back and forth reuses it
+  const m = planMode, card = $("#live-card"), lists = $("#home-lists");
+  if (!card) return;
+  const url = m === "metro" ? `/api/metro/pulse?${q()}` : `/api/pulse?${q()}`;
+  const word = m === "metro" ? "metro" : "bus";
   try {
-    const p = await api(`/api/pulse?${q()}`);
+    if (!pulseCache.has(url)) { card.classList.add("swapping"); pulseCache.set(url, api(url)); }
+    const p = await pulseCache.get(url).catch((e) => { pulseCache.delete(url); throw e; });
+    if (m !== planMode || !card.isConnected) return;      // switched again while it loaded
+    card.classList.remove("swapping");
     const slot = Math.floor(state.minute / 30) - 10;
-    $("#hello").textContent = `${greet}. ${comfortLine(p.level)}`;
-    $("#live-card").innerHTML = `
-      <div class="chart-head"><span class="t-small-strong muted">Delhi bus crowd index · <span class="ci-when"></span></span><span class="ci-pill"></span></div>
+    const n = nowIST(), hi = n.minute < 720 ? "Good morning" : n.minute < 1020 ? "Good afternoon" : "Good evening";
+    $("#hello").textContent = `${greet || hi}. ${comfortLine(p.level, m === "metro")}`;
+    card.dataset.mode = m;
+    card.innerHTML = `
+      <div class="chart-head"><span class="t-small-strong muted">Delhi ${word} crowd index · <span class="ci-when"></span></span><span class="ci-pill"></span></div>
       <div class="figure"><span class="t-display tnum ci-num"></span><span class="t-body muted">out of 100</span></div>
       <p class="t-small muted ci-line"></p>
-      <svg class="chart" id="home-chart" viewBox="0 0 340 84" preserveAspectRatio="none" role="img" aria-label="Crowd index through the day"></svg>
-      <div class="live-foot"><span class="t-caption muted">Tap or drag the line to see any time</span><button type="button" class="link t-small-strong ci-back" hidden>Back to ${state.live ? "now" : clock(state.minute)}</button>${liveLink() || `<a class="link t-small-strong" href="#/crowd">See crowding now</a>`}</div>`;
-    const curve = p.curve.slice(10, 47), card = $("#live-card");
+      <svg class="chart" id="home-chart" viewBox="0 0 340 84" preserveAspectRatio="none" role="img" aria-label="${m === "metro" ? "Metro" : "Bus"} crowd index through the day"></svg>
+      <div class="live-foot"><span class="t-caption muted">Tap or drag the line to see any time</span><button type="button" class="link t-small-strong ci-back" hidden>Back to ${state.live ? "now" : clock(state.minute)}</button>${liveLink() || `<a class="link t-small-strong" href="${m === "metro" ? "#/routes?mode=metro" : "#/crowd"}">${m === "metro" ? "See every line" : "See crowding now"}</a>`}</div>`;
+    const curve = p.curve.slice(10, 47);
     const ch = iChart($("#home-chart"), [{ values: curve, color: "var(--brand)", fill: 0.07, marker: true }], { max: 100, index: slot,
       describe: (i) => `<b>${clock((i + 10) * 30)}</b> · ${curve[i]} · ${level(curve[i])}`, onMove: crowdIndexCard(card, p),
-      hint: "Delhi bus crowd index through the day. Use the arrow keys to read any time." });
+      hint: `Delhi ${word} crowd index through the day. Use the arrow keys to read any time.` });
     $(".ci-back", card).onclick = () => ch.reset();
-    $("#home-lists").innerHTML = `
+    const when = state.live ? "right now" : `at ${clock(state.minute)}`;
+    lists.innerHTML = m === "metro" ? `
+      <div><div class="section-title"><h3 class="t-heading">Busiest lines ${when}</h3><a class="link t-small-strong" href="#/routes?mode=metro">See all</a></div>
+        <div class="card rows">${p.busiest.map(metroRow).join("")}</div></div>
+      <div><div class="section-title"><h3 class="t-heading">Calmest lines ${when}</h3><a class="link t-small-strong" href="#/routes?mode=metro">See all</a></div>
+        <div class="card rows">${p.calmest.map(metroRow).join("")}</div></div>` : `
       <div><div class="section-title"><h3 class="t-heading">${state.live ? "Busiest right now" : `Busiest at ${clock(state.minute)}`}</h3><a class="link t-small-strong" href="#/crowd">See all</a></div>
         <div class="card rows">${p.busiest.slice(0, 4).map((r) => routeRow(r)).join("")}</div></div>
       <div><div class="section-title"><h3 class="t-heading">Better chance of a seat</h3><a class="link t-small-strong" href="#/crowd">See all</a></div>
         <div class="card rows">${p.calmest.slice(0, 4).map((r) => routeRow(r)).join("")}</div></div>`;
-  } catch (e) { $("#live-card").innerHTML = errorBox(e.message); }
+  } catch (e) { card.classList.remove("swapping"); card.innerHTML = errorBox(e.message); }
 }
 const tile = (href, icon, title, sub) => `<a class="tile" href="${href}"><span class="tile-ic${icon.startsWith("<img") ? " tile-veh" : ""}" data-ic="${Object.keys(IC).find((k) => IC[k] === icon) || ""}">${icon}</span><span><b>${title}</b><small>${sub}</small></span></a>`;
 
@@ -802,6 +829,7 @@ function chooseMode(m) {
   const onPlan = location.hash.startsWith("#/plan");
   if (onPlan) setPlanMode(m);
   showMode(m);
+  if ($("#live-card")) homePulse();                    // home: the crowd card follows the choice
   if (onPlan && lastPlan?.by_mode && planFT) {   // results are here: slide, then swap the cards in
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     setTimeout(() => { renderPlan(lastPlan, ...planFT); wireStarts(lastPlan); }, still ? 0 : 200);
