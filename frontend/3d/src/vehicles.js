@@ -272,7 +272,7 @@ function stage(canvas, kind, o = {}) {
   function load(k) {
     if (car) { rig.remove(car); rig.remove(shade); }
     car = make(k, o); const bb = new Box3().setFromObject(car); bb.getSize(size);
-    const c = bb.getCenter(new Vector3()); car.position.x -= c.x;
+    const c = bb.getCenter(new Vector3()); car.position.x -= c.x; if (o.spin) car.position.z -= c.z;   // spin about its middle
     shade = shadow(size.x, size.z); rig.add(shade); rig.add(car);
     rig.rotation.y = yaw; fit();
   }
@@ -284,6 +284,13 @@ function stage(canvas, kind, o = {}) {
     const bb = new Box3().setFromObject(car), c = bb.getCenter(new Vector3());
     const dir = new Vector3(0.18, o.elev ?? FEAT[kind]?.[2] ?? 0.3, -1).normalize(), pad = o.pad ?? 0.08;
     let dist = 40;
+    if (o.spin) {                                     // turning: frame the whole sphere it sweeps, so no angle is cut off
+      const rad = size.length() / 2, half = MathUtils.degToRad(cam.fov / 2); c.set(0, c.y + 0.15, 0);   // +0.15: it floats
+      // across: the full sweep of its length; up and down: its height, plus the depth seen from above and the float
+      const across = Math.atan(Math.tan(half) * cam.aspect), up = size.y / 2 + rad * 0.35 + 0.3;
+      dist = Math.max(rad / Math.tan(across), up / Math.tan(half)) / (1 - pad);
+      cam.position.copy(c).addScaledVector(dir, dist); cam.lookAt(c); cam.updateProjectionMatrix(); return;
+    }
     for (let i = 0; i < 4; i++) {
       cam.position.copy(c).addScaledVector(dir, dist); cam.lookAt(c); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
       let ext = 0;
@@ -306,10 +313,12 @@ function mount(canvas, { kind = "bus", ...o } = {}) {
   const frame = (t) => {
     raf = 0; if (dead) return;
     up += (target - up) * 0.18;
-    const sway = still ? 0 : Math.sin((t - t0) / 1400) * 0.06;
-    S.rig.rotation.y = S.yaw + sway;
-    S.car.position.y = up * 0.9 + (still ? 0 : Math.sin((t - t0) / 600) * 0.03 * up);
-    S.shade.scale.setScalar(1 - up * 0.25); S.shade.material.opacity = 1 - up * 0.45;
+    const sway = still ? 0 : Math.sin((t - t0) / 1400) * 0.06, s = (t - t0) / 1000;
+    S.rig.rotation.y = S.yaw + (o.spin && !still ? s * 0.5 : sway);          // spin: a slow turn, about 12 s a lap
+    S.car.position.y = up * 0.9 + (still ? 0 : o.spin ? 0.25 + Math.sin(s * 1.6) * 0.12 : Math.sin((t - t0) / 600) * 0.03 * up);
+    if (o.spin && !still) { const k = 1 - (S.car.position.y - 0.13) * 0.8; S.shade.scale.setScalar(k); S.shade.material.opacity = k; }
+    else {
+    S.shade.scale.setScalar(1 - up * 0.25); S.shade.material.opacity = 1 - up * 0.45; }
     if (t - lastDraw > 30 || Math.abs(target - up) > 0.002) { S.r.render(S.scene, S.cam); lastDraw = t; }
     if (!still || Math.abs(target - up) > 0.002) raf = requestAnimationFrame(frame);
   };

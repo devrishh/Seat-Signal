@@ -207,21 +207,37 @@ function setTime(minute, day) {
 }
 const liveLink = () => state.live ? "" : `<button class="link t-small-strong" onclick="goLive();render({quiet:true})">Back to live time</button>`;
 
-/* Heat strip of half hours: hover or tap to read a half hour. */
-function heatStrip(values, { slot0 = 10, now, label = "crowding" } = {}) {
-  return `<div class="heat" role="group" aria-label="Crowding through the day. Tap a half hour to read it.">${values.map((v, i) =>
-    `<button type="button" class="${i === now ? "now" : ""}" data-m="${(i + slot0) * 30}" data-v="${v}" aria-label="${clock((i + slot0) * 30)}, ${CROWD[level(v)]}" style="background:${fillOf(v)};opacity:${(0.3 + (v / 100) * 0.7).toFixed(2)}"></button>`).join("")}</div>
-    <p class="heat-read t-small muted">Tap a half hour to read it.</p>`;
+
+/* A time slider in place of a chart (as on Crowding): the track is the day's colours, the reading shows the time picked. */
+const bands = (cols) => cols.map((c, j) => `${c} ${(100 * j / cols.length).toFixed(2)}% ${(100 * (j + 1) / cols.length).toFixed(2)}%`).join(",");
+const slideHTML = (id, n, now, track) => `<div class="cslide" id="${id}"><p class="cs-read" aria-live="polite"></p>
+  <input type="range" class="cs-range" min="0" max="${n - 1}" step="1" value="${Math.max(0, Math.min(n - 1, now))}" aria-label="Time of day" style="--heat:linear-gradient(90deg,${track})"></div>`;
+function wireSlide(id, read) {
+  const box = $(`#${id}`); if (!box) return;
+  const r = $("input", box), out = $(".cs-read", box);
+  const show = () => { const [html, label] = read(+r.value); out.innerHTML = html; r.setAttribute("aria-valuetext", label); };
+  r.oninput = show; show();
 }
-function wireHeat(root = view) {
-  $$(".heat", root).forEach((hm) => {
-    const read = hm.nextElementSibling;
-    const say = (b) => { read.innerHTML = `<b class="tnum" style="color:var(--ink)">${clock(+b.dataset.m)}</b> · ${CROWD[level(+b.dataset.v)]}`; };
-    $$("button", hm).forEach((b) => {
-      b.onmouseenter = b.onfocus = b.onclick = () => say(b);
-    });
-    hm.onmouseleave = () => (read.textContent = "Tap a half hour to read it.");
-  });
+/* The stop or station's own vehicle, turning slowly as it floats (three.js, loaded only here). The still picture
+   stays if WebGL or the script isn't there, or motion is reduced. */
+// a station's hours 5 am to midnight against its own busiest hour (people in + out), in four steps like the crowd colours
+const BUSY = ["Quiet", "Fairly busy", "Busy", "Very busy"];
+const stnBusy = (s) => { const t = s.entries.slice(5, 24).map((v, i) => v + s.exits[i + 5]), top = Math.max(1, ...t); return t.map((x) => (x / top < 0.4 ? 0 : x / top < 0.6 ? 1 : x / top < 0.8 ? 2 : 3)); };
+// on the map: the vehicle floats over its own stop or station, with the name above it
+const vehPin = (kind) => L.divIcon({ className: "v3d-pin", iconSize: [120, 84], iconAnchor: [60, 74], tooltipAnchor: [0, -66], html: float3d(kind) });
+const float3d = (kind) => `<div class="v3d" data-v3d="${kind}" aria-hidden="true">${veh(kind)}</div>`;
+let v3dLib = null;
+function spin3d(root = view) {
+  const el = $("[data-v3d]", root);
+  if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  v3dLib ??= new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "/3d/vehicles.js"; sc.onload = ok; sc.onerror = no; document.head.append(sc); });
+  v3dLib.then(() => {
+    if (!el.isConnected) return;
+    const c = document.createElement("canvas"); el.append(c);
+    let h; try { h = window.Vehicles3D.mount(c, { kind: el.dataset.v3d, spin: true, pad: 0.02 }); } catch { c.remove(); return; }
+    el.classList.add("live");
+    const t = setInterval(() => { if (!c.isConnected) { clearInterval(t); h.destroy(); } }, 1000);   // left the page: free the GPU
+  }).catch(() => (v3dLib = null));
 }
 
 const routeRow = (r, sub) => `<a class="row" href="#/route/${enc(r.id)}" style="text-decoration:none;color:inherit">${plate(r)}
@@ -699,8 +715,12 @@ function fitControl(m, label, fn) {
 }
 /* Directions in Google Maps, on foot, to a stop or station: from the trip's start place when there is one,
    otherwise from wherever the phone is. */
-const directionsUrl = ([la, lo], from) => `https://www.google.com/maps/dir/?api=1&destination=${(+la).toFixed(6)},${(+lo).toFixed(6)}&travelmode=walking${from ? `&origin=${(+from[0]).toFixed(6)},${(+from[1]).toFixed(6)}` : ""}`;
-const takeMe = (p, metro, from, cls = "btn secondary") => p ? `<a class="${cls} take-me" href="${directionsUrl(p, from)}" target="_blank" rel="noopener">${IC.walk}<span>${metro === "pin" ? "Take me there" : metro ? "Take me to the station" : "Take me to the stop"}</span></a>` : "";
+const directionsUrl = ([la, lo], from, walk = true) => `https://www.google.com/maps/dir/?api=1&destination=${(+la).toFixed(6)},${(+lo).toFixed(6)}${walk ? "&travelmode=walking" : ""}${from ? `&origin=${(+from[0]).toFixed(6)},${(+from[1]).toFixed(6)}` : ""}`;
+// on foot only when it's close: within 1 km of where you are (or, before that's known, of the trip's start);
+// further, or with no location at all, Google Maps picks bus, metro or car itself
+const walkable = (p, from) => { const me = myCoords ? [myCoords.latitude, myCoords.longitude] : from; return !!me && L.latLng(me).distanceTo(p) < 1000; };
+const goUrl = (p, from) => directionsUrl(p, from, walkable(p, from));
+const takeMe = (p, metro, from, cls = "btn secondary") => p ? `<a class="${cls} take-me" href="${goUrl(p, from)}" data-to="${p[0]},${p[1]}"${from ? ` data-from="${from[0]},${from[1]}"` : ""} target="_blank" rel="noopener">${walkable(p, from) ? IC.walk : IC.map}<span>${metro === "pin" ? "Take me there" : metro ? "Take me to the station" : "Take me to the stop"}</span></a>` : "";
 const mapKey = (extra = "") => `<div class="map-key t-caption">${LEVELS.map((l) => `<span><i style="background:${css(FILL[l])}"></i>${l}</span>`).join("")}${extra}</div>`;
 
 /* ================================================================= pages */
@@ -804,8 +824,8 @@ function homeMap() {
   mapEl.insertAdjacentHTML("beforeend", `<div class="home-aim">${aimDot()}<span class="ad-tip" id="home-tip" aria-live="polite"></span></div>`);
   const aimEl = $(".home-aim", mapEl), dot = $(".ad", aimEl), tip = $("#home-tip"), go = $("#home-go");
   let ax = 0, ay = 0, y = 0, at = 1, snaps = [0, 0, 0], sheetPan = false, look = 0;
-  let pickCard = null, walk = null;                // the card of a tapped bus or metro, and the walk line to it
-  const unpick = () => { pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; };
+  let pickCard = null, walk = null, floats = null;                // the card of a tapped bus or metro, and the walk line to it
+  const unpick = () => { if (pickCard) $("#home-tip")?.classList.remove("hide"); pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; };
   const aimAt = () => m.containerPointToLatLng([ax, ay]);
   function placeAim(anim) {
     const W = mapEl.clientWidth, H = mapEl.clientHeight;
@@ -830,6 +850,7 @@ function homeMap() {
     body.style.paddingBottom = `calc(${wide() ? 0 : snaps[i]}px + var(--xl))`;
     mapEl.style.setProperty("--hm-cover", `${wide() ? 0 : Math.max(0, mapEl.clientHeight - snaps[i] + 6)}px`);
     placeAim(anim && !still());
+    floats?.later();                                // more or less map showing: lay the vehicles out again
   }
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   let drag = null;
@@ -886,6 +907,7 @@ function homeMap() {
   async function read() {
     const mine = ++look;
     if (!alive(m)) return;
+    showFar($(".ad-far", mapEl), aimAt());
     if (m.getZoom() < 14) { here = null; go.href = goHref(); return say("Zoom in to choose a place"); }
     const c = aimAt(), [stops, stations] = await Promise.all([allStops().catch(() => []), allStations()]);
     if (mine !== look || !alive(m)) return;
@@ -904,16 +926,24 @@ function homeMap() {
   // a bus or metro tapped: a card with what runs there, how far it is, and a walking line to it (your start stays put)
   const showStop = async (s) => {
     unpick();
-    const metro = !!s.station, here = aimAt(), d = m.distance(here, [s.lat, s.lon]), mins = Math.max(1, Math.round((d * 1.3) / 75));   // streets are ~1.3x the straight line; 75 m a minute
-    walk = L.polyline([here, [s.lat, s.lon]], { color: "#1C4F9C", weight: 4, opacity: 0.85, dashArray: "1 9", lineCap: "round", interactive: false }).addTo(m);
+    const metro = !!s.station, here = aimAt(), d = m.distance(here, [s.lat, s.lon]);
     const card = pickCard = document.createElement("div");
     card.className = "home-pick"; card.setAttribute("role", "region"); card.setAttribute("aria-label", s.name);
     card.innerHTML = `<button type="button" class="map-dock-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      <div class="hp-head">${veh(metro ? "metro" : "bus", "hp-veh")}<span><b>${esc(s.name)}</b><small>${metro ? "Metro station" : "Bus stop"} · ${metres(d)} · ${mins} min walk</small></span></div>
+      <div class="hp-head">${veh(metro ? "metro" : "bus", "hp-veh")}<span><b>${esc(s.name)}</b><small class="hp-sub">${metro ? "Metro station" : "Bus stop"} · ${metres(d)}</small></span></div>
       <div class="hp-routes">${metro ? (s.line_names || []).map((n, i) => lineChip({ name: n, color: s.line_colors[i] })).join("") : `<span class="t-small muted">Loading</span>`}</div>
       <div class="hp-btns">${takeMe([s.lat, s.lon], metro, [here.lat, here.lng], "btn primary")}<a class="btn secondary" href="${metro ? `#/station/${enc(s.key)}` : `#/stop/${enc(s.key)}`}">${metro ? "Station details" : "Every bus here"}</a></div>`;
     L.DomEvent.disableClickPropagation(card); L.DomEvent.disableScrollPropagation(card);
     $(".map-dock-x", card).onclick = unpick;
+    // the walk by street and footpath (OpenStreetMap), drawn from the dot; no line at all if there's no route
+    api(`/api/walk?a=${here.lat.toFixed(5)},${here.lng.toFixed(5)}&b=${s.lat},${s.lon}`).then((w) => {
+      if (pickCard !== card || !alive(m)) return;
+      $("#home-tip")?.classList.add("hide");          // the place name would sit on the route
+      walk = L.layerGroup([L.polyline(w.line, { color: "#FFFFFF", weight: 9, opacity: 0.95, lineCap: "round", lineJoin: "round", interactive: false }),
+        L.polyline(w.line, { color: "#1C4F9C", weight: 5, dashArray: "1 8", lineCap: "round", lineJoin: "round", interactive: false })]).addTo(m);
+      $(".hp-sub", card).textContent = `${metro ? "Metro station" : "Bus stop"} · ${metres(w.metres)} · ${w.minutes} min walk`;
+      card.insertAdjacentHTML("beforeend", `<p class="hp-credit">Walking route © OpenStreetMap contributors</p>`);
+    }).catch(() => {});
     if (wide()) mapEl.appendChild(card);
     else {                                          // phones: lower the sheet and lay the card over it, just above the tab bar, so the map stays clear
       if (at < 2) snap(2);
@@ -929,12 +959,12 @@ function homeMap() {
   };
   // floats stay in the map you can see (above the sheet), clear of the place name over the dot
   const seen = () => ({ x0: 0, y0: barBottom(), x1: mapEl.clientWidth, y1: (wide() ? mapEl.clientHeight : y) - 26 });   // clear of the map's credits line
-  nearbyFloats(m, { aimAt, quiet: () => sheetPan, onPick: showStop, view: seen, avoid: () => {   // the name comes back over the dot as they rise
+  floats = nearbyFloats(m, { aimAt, quiet: () => sheetPan, onPick: showStop, view: seen, avoid: () => {   // the name comes back over the dot as they rise
     const w = Math.max(100, tip.offsetWidth) / 2 + 6;
     return [[ax - w, ay - 36 - Math.max(34, tip.offsetHeight) - 4, ax + w, ay - 34]];
   } });
   let dropT;
-  m.on("movestart", () => { if (sheetPan) return; unpick(); look++; clearTimeout(dropT); liftDot(dot, true); tip.classList.add("hide"); });
+  m.on("movestart", () => { if (sheetPan) return; unpick(); look++; $(".ad-far", mapEl).hidden = true; clearTimeout(dropT); liftDot(dot, true); tip.classList.add("hide"); });
   m.on("moveend", () => {
     if (sheetPan) { sheetPan = false; return; }
     dropT = setTimeout(() => dot.classList.contains("up") && liftDot(dot, false), 60);
@@ -1210,11 +1240,24 @@ function meMarker(map, la, lo) {
    Both maps that choose a place (Home and Choose on map) aim with a blue dot: it lifts while the map moves
    and lands with a ripple. Once the map has stood still for half a second, the nearest bus stops and metro
    stations rise onto it; tapping one goes there. */
-const aimDot = () => `<div class="ad" aria-hidden="true"><i class="ad-shade"></i><i class="ad-dot"></i></div>`;
+// the centre mark: a blue dot for where you start, a red map pin when choosing where you're going (.ad.to);
+// under it, how far it is from where you really are (showFar)
+const aimDot = () => `<div class="ad" aria-hidden="true"><i class="ad-shade"></i><i class="ad-dot"></i>
+  <svg class="ad-pin" viewBox="0 0 32 42"><path d="M16 40.5S29 26.4 29 16.8a13 13 0 0 0-26 0C3 26.4 16 40.5 16 40.5z"/><circle cx="16" cy="16.5" r="5.2"/></svg><span class="ad-far" hidden></span></div>`;
 const liftDot = (el, up) => { el.classList.toggle("up", up); if (!up) { el.classList.remove("drop"); void el.offsetWidth; el.classList.add("drop"); } };
 const metres = (d) => (d < 950 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`);
 let myFix = null;                                // one location fix per visit, so Home and the picker don't ask twice
-const whereAmI = (fresh) => (!fresh && myFix) || (myFix = myLocation().catch((e) => { myFix = null; throw e; }));
+/* "350 m from you" under the centre mark, once your location is known (never asks for it); hidden when it's on you */
+let myCoords = null;                             // your location once known, for farOff
+const farOff = (at) => !!myCoords && L.latLng(myCoords.latitude, myCoords.longitude).distanceTo(at) >= 40;
+function showFar(el, at) {
+  if (!el) return;
+  if (!myFix) { el.hidden = true; return; }
+  myFix.then((c) => { myCoords = c; const d = L.latLng(c.latitude, c.longitude).distanceTo(at); el.textContent = `${metres(d)} from you`; el.hidden = d < 40; }).catch(() => (el.hidden = true));
+}
+// your location may arrive after the page drew the button: decide walking or not again at the tap
+document.addEventListener("click", (e) => { const a = e.target.closest?.("a.take-me[data-to]"); if (a) a.href = goUrl(a.dataset.to.split(",").map(Number), a.dataset.from?.split(",").map(Number)); }, true);
+const whereAmI = (fresh) => (!fresh && myFix) || (myFix = myLocation().then((c) => (myCoords = c)).catch((e) => { myFix = null; throw e; }));
 function locateButton(m, onFix, onFail) {
   new (L.Control.extend({ onAdd() {
     const b = L.DomUtil.create("button", "map-round glass"); b.type = "button"; b.title = "Show where I am"; b.setAttribute("aria-label", "Show where I am");
@@ -1259,10 +1302,14 @@ function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view 
     const c = aimAt(), a = m.latLngToContainerPoint(c), box = m.getContainer().getBoundingClientRect();
     const v = view?.() || { x0: 0, y0: 0, x1: box.width, y1: box.height };
     const taken = [[a.x - 14, a.y - 34, a.x + 14, a.y + 14], ...avoid(),          // the dot (lifted or not)
+      ...(farOff(c) ? [[a.x - 56, a.y + 14, a.x + 56, a.y + 40]] : []),           // "… from you" under it
       ...$$(".leaflet-top .leaflet-control, .leaflet-bottom .leaflet-control", m.getContainer()).map((e) => { const r = e.getBoundingClientRect(); return [r.left - box.left - 6, r.top - box.top - 6, r.right - box.left + 6, r.bottom - box.top + 6]; })];
     const inside = (r) => r[0] >= v.x0 + 4 && r[1] >= v.y0 + 4 && r[2] <= v.x1 - 4 && r[3] <= v.y1 - 4;
-    const want = { st: 2, bus: 3 }, placed = [];
-    for (const [s, d, st] of [...closest(stations, c, 2000, 5, 25).map((x) => [...x, true]), ...closest(stops, c, 800, 10, 25).map((x) => [...x, false])]) {
+    // as many as fit in the map you can see, nearest first: full labels for the nearest few, then names, then just the vehicle
+    const far = Math.max(...[[v.x0, v.y0], [v.x1, v.y0], [v.x0, v.y1], [v.x1, v.y1]].map((q) => c.distanceTo(m.containerPointToLatLng(q))));
+    const want = { st: 6, bus: 10 }, placed = [];
+    const near = [...closest(stations, c, far, 40, 25).map((x) => [...x, true]), ...closest(stops, c, far, 80, 25).map((x) => [...x, false])].sort((x, y) => x[1] - y[1]);
+    for (const [s, d, st] of near) {
       if (!want[st ? "st" : "bus"]) continue;
       const p = m.latLngToContainerPoint([s.lat, s.lon]);
       const veh = [p.x - 24, p.y - 40, p.x + 24, p.y + 4];
@@ -1273,10 +1320,11 @@ function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view 
       // a full label (name and distance) where there's room, else just the name on one line
       const w2 = Math.ceil(Math.min(84, textW(s.name, "600 11px 'Hanken Grotesk', sans-serif"))) + 16, h2 = 22;
       let lab = null;
-      for (const [lx, ly, lw, lh, mini] of [[28, -41, w, h], [-28 - w, -41, w, h], [-w / 2, -86, w, h], [-w / 2, 8, w, h],     // right, left, above, below
-        [28, -34, w2, h2, 1], [-28 - w2, -34, w2, h2, 1], [-w2 / 2, -66, w2, h2, 1], [-w2 / 2, 8, w2, h2, 1]]) {
+      const n = placed.length, full = [[28, -41, w, h], [-28 - w, -41, w, h], [-w / 2, -86, w, h], [-w / 2, 8, w, h]],     // right, left, above, below
+        mini = [[28, -34, w2, h2, 1], [-28 - w2, -34, w2, h2, 1], [-w2 / 2, -66, w2, h2, 1], [-w2 / 2, 8, w2, h2, 1]];
+      for (const [lx, ly, lw, lh, isMini] of n < 3 ? [...full, ...mini] : n < 8 ? mini : []) {
         const r = [p.x + lx, p.y + ly, p.x + lx + lw, p.y + ly + lh];
-        if (inside(r) && !hits(r, taken)) { lab = [lx, ly, lw, mini]; taken.push(r); break; }
+        if (inside(r) && !hits(r, taken)) { lab = [lx, ly, lw, isMini]; taken.push(r); break; }
       }
       placed.push({ s, st, sub, lab, kind: st ? "metro" : "bus" });   // every bus is the green one (AC or not)
     }
@@ -1284,7 +1332,7 @@ function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view 
     group = L.layerGroup(placed.map(({ s, st, sub, lab, kind }, i) => {
       const lc = st && s.line_colors?.[0] ? `--lc:${s.line_colors[0]};` : "";
       const mk = L.marker([s.lat, s.lon], { title: s.name, alt: s.name, zIndexOffset: 1200 - i, icon: L.divIcon({ className: `nf nf-${kind}`, iconSize: null,
-        html: `<span class="nf-w" style="--i:${i}"><i class="nf-sh"></i><img class="nf-veh" src="${VEH[kind]}" alt="" draggable="false">${lab
+        html: `<span class="nf-w" style="--i:${Math.min(i, 8)}"><i class="nf-sh"></i><img class="nf-veh" src="${VEH[kind]}" alt="" draggable="false">${lab
           ? `<span class="nf-lab${st ? " nf-stn" : ""}${lab[3] ? " nf-mini" : ""}" style="${lc}left:${lab[0]}px;top:${lab[1]}px;width:${lab[2]}px"><b></b>${lab[3] ? "" : `<small>${sub}</small>`}</span>` : ""}</span>` }) });
       mk.on("add", () => mk.getElement()?.querySelector(".nf-lab b")?.replaceChildren(document.createTextNode(s.name)));
       mk.on("click", () => onPick(st ? { ...s, station: true } : s));
@@ -1293,7 +1341,7 @@ function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view 
   }
   m.on("movestart zoomstart", () => quiet() || clear());
   m.on("moveend", () => { if (quiet()) return; clearTimeout(timer); timer = setTimeout(show, wait); });
-  return { clear, later: () => { clearTimeout(timer); timer = setTimeout(show, wait); } };
+  return { clear, later: () => { clear(); timer = setTimeout(show, wait); } };
 }
 /* An Undo button on the map after "Start here" / "Go here". It travels with the map. */
 function offerUndo(text, before, until = Date.now() + 15000) {
@@ -1391,6 +1439,7 @@ function openPicker(prefix, which = "from") {
   };
   async function read() {
     const mine = ++look, c = m.getCenter(), z = m.getZoom();
+    showFar($(".ad-far", root), c);
     const [stops, stations] = await Promise.all([allStops().catch(() => []), allStations()]);
     if (mine !== look || !picker) return;
     // snap only when a stop or station is right under the pin; zoomed out, only when very close
@@ -1415,7 +1464,7 @@ function openPicker(prefix, which = "from") {
   const valueOf = (h) => h.kind === "stop" ? { key: h.key, name: h.name, at: [h.lat, h.lon] }
     : { key: placeKey(h.lat, h.lon, h.name), name: h.name, at: [h.lat, h.lon] };
   let dotTimer;
-  m.on("movestart", () => { look++; clearTimeout(dotTimer); if (!snapping) { liftDot(aim, true); setBtn.disabled = true; } });
+  m.on("movestart", () => { look++; $(".ad-far", root).hidden = true; clearTimeout(dotTimer); if (!snapping) { liftDot(aim, true); setBtn.disabled = true; } });
   m.on("moveend", () => {
     dotTimer = setTimeout(() => aim.classList.contains("up") && liftDot(aim, false), 60);
     if (snapping) { snapping = false; setBtn.disabled = !here; return; }
@@ -1426,7 +1475,7 @@ function openPicker(prefix, which = "from") {
   nearbyFloats(m, { aimAt: () => m.getCenter(), onPick: tap, view: () => {      // between the From/To chips and the card
     const box = root.getBoundingClientRect(), top = $(".mp-top", root).getBoundingClientRect(), card = $(".mp-sheet", root).getBoundingClientRect();
     return { x0: 0, y0: top.bottom - box.top, x1: box.width, y1: card.top - box.top };
-  } });
+  }, avoid: () => { const a = m.latLngToContainerPoint(m.getCenter()); return step === "to" ? [[a.x - 17, a.y - 58, a.x + 17, a.y]] : []; } });   // the taller destination pin
   stopsLayer(m, { tap }).catch(() => {});
   stationsLayer(m, { tap }).catch(() => {});
   function go(w) {
@@ -2045,8 +2094,8 @@ async function pageMetroLine(key, params) {
           ${r.worst_time ? `<div class="kv"><span>Busiest time</span><b class="tnum">${clock(toMin(r.worst_time))} · ${CROWD[level(r.worst_crowd)]}</b></div>` : ""}
           <div class="kv"><span>Train length</span><b class="tnum">${r.line.coaches} coaches, about ${inr(r.line.coaches * 300)} people when full</b></div>
         </div>
-        <div class="card chart-card"><h2 class="t-heading">Through the day</h2><p class="t-small muted">The busiest stretch of the line in each half hour; the outlined one is the time shown.</p>
-          ${heatStrip(heat, { now })}
+        <div class="card chart-card"><h2 class="t-heading">Through the day</h2><p class="t-small muted">How full the busiest stretch of the line usually is. Slide to any time to see the whole line then.</p>
+          ${slideHTML("rt-slide", heat.length, now, bands(heat.map(fillOf)))}
           <div class="axis t-caption"><span>5 am</span><span>9 am</span><span>1 pm</span><span>5 pm</span><span>9 pm</span></div></div>`
         : notice("info", "Timetable only", "This line isn't in DMRC's station entry and exit data, so we can show its stations and trains but not how full they are.", IC.info)}
       </div><div class="card chart-card"><div class="map-head"><h2 class="t-heading">Along the line at <span id="route-at">${clock(toMin(r.slot))}</span></h2><button type="button" class="link t-small-strong" id="route-at-now" hidden>Back to ${state.live ? "now" : clock(state.minute)}</button></div>
@@ -2056,7 +2105,7 @@ async function pageMetroLine(key, params) {
         ${mapKey()}
         ${stopsList(names, D.segments, keys, "route-stops", [], r.line.color)}</div></div></div>`;
     $$(".dir-switch [data-dir]").forEach((b) => (b.onclick = () => { location.hash = `#/metro/${enc(key)}?dir=${b.dataset.dir}`; }));
-    wireHeat();
+    wireSlide("rt-slide", (i) => { const t = clock((i + 10) * 30), lv = level(heat[i]); return [`<b class="tnum cs-time">${t}</b>${crowdFig(lv)}`, `${t}, ${CROWD[lv]}`]; });
     const m = makeMap($("#route-map"));
     if (m) {
       const lay = L.featureGroup().addTo(m);
@@ -2074,8 +2123,11 @@ async function pageMetroLine(key, params) {
         title.textContent = clock(i == null ? toMin(r.slot) : (i + 10) * 30);
         back.hidden = i == null;
       };
-      $$(".heat button").forEach((b, i) => b.addEventListener("click", () => showAt(i)));
-      back.onclick = () => showAt(null);
+      const sl = $("#rt-slide input");
+      if (sl) {
+        sl.addEventListener("input", () => showAt(+sl.value));
+        back.onclick = () => { showAt(null); sl.value = Math.max(0, Math.min(heat.length - 1, now)); sl.oninput(); };
+      } else back.onclick = () => showAt(null);
     }
   } catch (e) { view.innerHTML = `<div class="page">${errorBox(e.message)}</div>`; }
 }
@@ -2093,8 +2145,8 @@ async function pageStation(key) {
         ${s.entries ? `<div class="card list-card">
           <div class="kv"><span>Most people enter</span><b class="tnum">${hr(s.busiest_entry_hour)} to ${hr(s.busiest_entry_hour + 1)}</b></div>
           <div class="kv"><span>Most people leave</span><b class="tnum">${hr(s.busiest_exit_hour)} to ${hr(s.busiest_exit_hour + 1)}</b></div></div>
-        <div class="card chart-card"><h2 class="t-heading">Through the day</h2><p class="t-small muted">People entering (solid) and leaving (light) each hour, on a typical ${DAYS[state.day].toLowerCase()}.</p>
-          <svg id="st-chart" class="chart" viewBox="0 0 340 120" preserveAspectRatio="none" role="img" aria-label="People entering and leaving through the day"></svg>
+        <div class="card chart-card"><h2 class="t-heading">Through the day</h2><p class="t-small muted">Slide to see how many people enter and leave each hour, on a typical ${DAYS[state.day].toLowerCase()}.</p>
+          ${slideHTML("st-slide", 19, Math.floor(state.minute / 60) - 5, bands(stnBusy(s).map((b) => `var(${FILL[LEVELS[b]]})`)))}
           <div class="axis t-caption"><span>5 am</span><span>9 am</span><span>1 pm</span><span>5 pm</span><span>9 pm</span></div></div>` : ""}
         <div class="card map-card"><div class="map-head"><span class="t-small-strong">Where it is</span><a class="link t-small-strong" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=17/${s.lat}/${s.lon}">Open in full map</a></div>
           <div class="map map-sm" id="stop-map" role="region" aria-label="Map around ${esc(s.name)}"></div></div>
@@ -2109,14 +2161,15 @@ async function pageStation(key) {
       </div></div></div>`;
     if (s.entries) {
       const en = s.entries.slice(5, 24), ex = s.exits.slice(5, 24);
-      iChart($("#st-chart"), [{ values: ex, color: "var(--brand)", fill: 0.05 }, { values: en, color: "var(--brand)", fill: 0.1, marker: true }],
-        { index: Math.max(0, Math.min(18, Math.floor(state.minute / 60) - 5)), describe: (i) => `<b>${hr(i + 5)}</b> · ${inr(en[i])} in · ${inr(ex[i])} out`,
-          hint: "People entering and leaving through the day. Use the arrow keys to read any hour." });
+      const busy = stnBusy(s);
+      wireSlide("st-slide", (i) => { const w = BUSY[busy[i]], t = `${hr(i + 5)} to ${hr(i + 6)}`;
+        return [`<b class="tnum cs-time">${t}</b><span class="cs-word lv-${LEVELS[busy[i]]}">${w}</span><small class="cs-sub">${inr(en[i])} in · ${inr(ex[i])} out</small>`, `${t}, ${w}`]; });
     }
     const m = makeMap($("#stop-map"), { center: [s.lat, s.lon], zoom: 15.5 });
     if (m) {
       stopsLayer(m).catch(() => {}); stationsLayer(m).catch(() => {});
-      L.marker([s.lat, s.lon], { icon: dotIcon("here"), keyboard: false, zIndexOffset: 1000 }).bindTooltip(esc(s.name), { permanent: true, direction: "top", offset: [0, -11], className: "map-label" }).addTo(m);
+      L.marker([s.lat, s.lon], { icon: vehPin("metro"), keyboard: false, zIndexOffset: 1000 }).bindTooltip(esc(s.name), { permanent: true, direction: "top", className: "map-label" }).addTo(m);
+      spin3d();
       fitControl(m, "Back to this station", () => m.setView([s.lat, s.lon], 15.5));
     }
   } catch (e) { view.innerHTML = `<div class="page">${errorBox(e.message)}</div>`; }
@@ -2141,18 +2194,18 @@ async function pageRoute(id) {
           ${r.median_fare ? `<div class="kv"><span>Typical e-ticket fare</span><b class="tnum">₹${Number(r.median_fare).toFixed(2)}</b></div>` : ""}
           <div class="kv"><span>Tickets that agree with the stop order</span><b class="tnum">${(r.order_confidence * 100).toFixed(1)}%</b></div>
         </div>
-        <div class="card chart-card"><h2 class="t-heading">Through the day</h2><p class="t-small muted">Each bar is half an hour; the outlined one is the time shown.</p>
-          ${heatStrip(heat, { now })}
+        <div class="card chart-card"><h2 class="t-heading">Through the day</h2><p class="t-small muted">How full this route usually is. Slide to any time to see the whole route then.</p>
+          ${slideHTML("rt-slide", heat.length, now, bands(heat.map(fillOf)))}
           <div class="axis t-caption"><span>5 am</span><span>9 am</span><span>1 pm</span><span>5 pm</span><span>9 pm</span></div></div>
         ${r.route.low_data ? notice("warn", "Limited data", "This route had fewer than 600 e-tickets in October, so its crowding is less certain.", IC.alert) : ""}
       </div><div class="card chart-card"><div class="map-head"><h2 class="t-heading">Along the route at <span id="route-at">${clock(toMin(r.slot))}</span></h2><button type="button" class="link t-small-strong" id="route-at-now" hidden>Back to ${state.live ? "now" : clock(state.minute)}</button></div>
         ${r.live ? `<p class="t-small live-line"><i class="live-dot"></i>${r.live.length ? `${r.live.length} ${r.live.length === 1 ? "bus" : "buses"} on this route right now, shown on the map` : "No buses on this route in the live feed right now"}</p>` : ""}
-        <p class="t-small muted">The line is coloured by how full the bus usually is on each stretch. Hover or tap a stretch or a stop for details, or tap a half hour in "Through the day" to see the route at that time.</p>
+        <p class="t-small muted">The line is coloured by how full the bus usually is on each stretch. Hover or tap a stretch or a stop for details, or slide "Through the day" to see the route at another time.</p>
         <div class="map" id="route-map" role="region" aria-label="Map of route ${esc(r.route.number)}"></div>
         <p class="map-read t-small" id="route-map-read" aria-live="polite">${READ_HINT}</p>
         ${mapKey(r.shape.approx ? `<span class="muted">Path approximate: straight between stops</span>` : "")}
         ${stopsList(r.stops.map((x) => x.name), r.segments, r.stops.map((x) => x.key), "route-stops", r.stops.flatMap((x, i) => x.misplaced ? [i] : []))}</div></div></div>`;
-    wireHeat();
+    wireSlide("rt-slide", (i) => { const t = clock((i + 10) * 30), lv = level(heat[i]); return [`<b class="tnum cs-time">${t}</b>${crowdFig(lv)}`, `${t}, ${CROWD[lv]}`]; });
     const m = makeMap($("#route-map"));
     if (m) {
       const lay = L.featureGroup().addTo(m);
@@ -2165,18 +2218,21 @@ async function pageRoute(id) {
       }
       // the list and the map point at each other
       $$("#route-stops .st").forEach((el, k) => { el.onmouseenter = el.onfocus = () => ride.highlight(k, true); el.onmouseleave = el.onblur = () => ride.highlight(k, false); });
-      // tapping a half hour in "Through the day" shows the route at that time (the app's time stays)
-      const title = $("#route-at"), list = $("#route-stops"), back = $("#route-at-now");
+      // sliding "Through the day" shows the route at that time (the app's time stays)
+      const title = $("#route-at"), back = $("#route-at-now");
       const showAt = (i) => {
         const vals = i == null ? r.segments : r.segments_by_slot[i];
         ride.recolour(vals);
-        list.outerHTML = stopsList(r.stops.map((x) => x.name), vals, r.stops.map((x) => x.key), "route-stops", r.stops.flatMap((x, i) => x.misplaced ? [i] : []));
+        $("#route-stops").outerHTML = stopsList(r.stops.map((x) => x.name), vals, r.stops.map((x) => x.key), "route-stops", r.stops.flatMap((x, i) => x.misplaced ? [i] : []));
         $$("#route-stops .st").forEach((el, k) => { el.onmouseenter = el.onfocus = () => ride.highlight(k, true); el.onmouseleave = el.onblur = () => ride.highlight(k, false); });
         title.textContent = clock(i == null ? toMin(r.slot) : (i + 10) * 30);
         back.hidden = i == null;
       };
-      $$(".heat button").forEach((b, i) => b.addEventListener("click", () => showAt(i)));
-      back.onclick = () => showAt(null);
+      const sl = $("#rt-slide input");
+      if (sl) {
+        sl.addEventListener("input", () => showAt(+sl.value));
+        back.onclick = () => { showAt(null); sl.value = Math.max(0, Math.min(heat.length - 1, now)); sl.oninput(); };
+      } else back.onclick = () => showAt(null);
     }
   } catch (e) { view.innerHTML = `<div class="page">${errorBox(e.message)}</div>`; }
 }
@@ -2215,8 +2271,8 @@ async function pageStop(key) {
       <div class="chips-row"><a class="chip" href="#/plan?from=${enc(s.key)}">Plan a trip from here</a><a class="chip" href="#/plan?to=${enc(s.key)}">Plan a trip to here</a></div>
       <div class="two-col"><div>
         <div class="card list-card"><div class="kv"><span>Buses usually calmest here</span><b class="tnum">${clock(toMin(s.best_time))}</b></div><div class="kv"><span>Buses usually busiest here</span><b class="tnum">${clock(toMin(s.worst_time))}</b></div></div>
-        <div class="card chart-card"><h2 class="t-heading">Through the day</h2><p class="t-small muted">How full buses leaving this stop usually are.</p>
-          ${heatStrip(heat, { now })}
+        <div class="card chart-card"><h2 class="t-heading">Through the day</h2><p class="t-small muted">How full buses leaving this stop usually are. Slide to any time.</p>
+          ${slideHTML("stop-slide", heat.length, now, bands(heat.map(fillOf)))}
           <div class="axis t-caption"><span>5 am</span><span>9 am</span><span>1 pm</span><span>5 pm</span><span>9 pm</span></div></div>
         ${s.lat != null ? `<div class="card map-card"><div class="map-head"><span class="t-small-strong">Where it is</span><a class="link t-small-strong" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=17/${s.lat}/${s.lon}">Open in full map</a></div>
           <div class="map map-sm" id="stop-map" role="region" aria-label="Map around ${esc(s.name)}"></div>
@@ -2225,12 +2281,13 @@ async function pageStop(key) {
         <div class="section-title" style="margin-top:0!important"><h2 class="t-heading">Buses at this stop</h2><span class="t-small muted">${clock(toMin(s.slot))}</span></div>
         <div class="card rows">${s.routes.map((r) => routeRow(r, r.terminus ? "Ends here" : `${r.ac ? "AC" : "Non-AC"} · ${plural(r.stops_left, "more stop")}`)).join("")}</div>
       </div></div></div>`;
-    wireHeat();
+    wireSlide("stop-slide", (i) => { const t = clock((i + 10) * 30), lv = level(heat[i]); return [`<b class="tnum cs-time">${t}</b>${crowdFig(lv)}`, `${t}, ${CROWD[lv]}`]; });
     const m = s.lat != null && makeMap($("#stop-map"), { center: [s.lat, s.lon], zoom: 15.5 });
     if (m) {
       stopsLayer(m).catch(() => {}); stationsLayer(m).catch(() => {});
-      L.marker([s.lat, s.lon], { icon: dotIcon("here"), keyboard: false, zIndexOffset: 1000 }).bindTooltip(esc(s.name), { permanent: true, direction: "top", offset: [0, -11], className: "map-label" })
+      L.marker([s.lat, s.lon], { icon: vehPin("bus"), keyboard: false, zIndexOffset: 1000 }).bindTooltip(esc(s.name), { permanent: true, direction: "top", className: "map-label" })
         .on("click", (e) => openCard(m, stopPopup({ key: s.key, name: s.name, routes: s.route_count, volume: s.volume, lat: s.lat, lon: s.lon }), e.target)).addTo(m);
+      spin3d();
       fitControl(m, "Back to this stop", () => m.setView([s.lat, s.lon], 15.5));
     }
   } catch (e) { view.innerHTML = `<div class="page">${errorBox(e.message)}</div>`; }

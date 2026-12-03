@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from .eta import EtaCalc
 from .metro import Metro
 from .live import Live
+from .walk import Walk
 from .travel import Travel
 from .traffic import Traffic
 
@@ -55,6 +56,7 @@ SCHED = {k: (np.array(v["dep"], float), np.array(v["off"], float))
          for k, v in (json.loads(_sp.read_text()) if _sp.exists() else {}).items()}
 _lp = ROOT / "data" / "live_routes.json"
 LIVE = Live(ROOT, json.loads(_lp.read_text()) if _lp.exists() else {})
+WALK = Walk(ROOT)          # walking routes by street and footpath (data/walk.npz, OpenStreetMap)
 METRO = Metro(ROOT)        # Delhi Metro: network, quickest trips, crowding by stretch and hour
 ETA = EtaCalc(ROOT)         # Transport Stack ETA Calculator: a second opinion on ride times
 TRAFFIC = Traffic(ROOT)     # Google live traffic: today's roads against the usual for this hour
@@ -191,6 +193,25 @@ def live_buses_on(rid: str):
             out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), plate=b["plate"], age=b["age"], at=at,
                             behind=behind))
     return out
+
+
+@app.get("/api/walk")
+def walk(a: str, b: str):
+    """Walking route by street and footpath between two points given as "lat,lon", at most 3 km apart:
+    metres, minutes (at 75 m a minute) and the line to draw. From OpenStreetMap (ODbL)."""
+    try:
+        (y0, x0), (y1, x1) = [tuple(float(v) for v in p.split(",")) for p in (a, b)]
+    except ValueError:
+        raise HTTPException(400, "a and b must be lat,lon")
+    if not WALK.on or not all(28.38 <= y <= 28.90 and 76.80 <= x <= 77.55 for y, x in ((y0, x0), (y1, x1))):
+        raise HTTPException(404, "No walking route outside Delhi")
+    if np.hypot(y1 - y0, (x1 - x0) * np.cos(np.radians(y0))) * 111195 > 3000:
+        raise HTTPException(400, "Too far to walk")
+    r = WALK.route((y0, x0), (y1, x1))
+    if not r:
+        raise HTTPException(404, "No walking route found")
+    m, pts = r
+    return {"metres": round(m), "minutes": max(1, round(m / 75)), "line": [[round(p, 5), round(q, 5)] for p, q in pts]}
 
 
 @app.get("/api/live_debug/{rid}", include_in_schema=False)

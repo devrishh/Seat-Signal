@@ -391,11 +391,6 @@ a.st { text-decoration: none; }
 .rd-head { display: flex; gap: var(--lg); align-items: center; }
 .rd-head > div { min-width: 0; }
 .rd-head h1 { overflow-wrap: anywhere; }
-.heat { display: grid; grid-template-columns: repeat(36, 1fr); gap: 2px; margin-top: var(--md); }
-.heat button { height: 32px; min-width: 0; border-radius: 2px; padding: 0; cursor: pointer; }
-.heat button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-.heat button.now { outline: 2px solid var(--ink); outline-offset: 1px; }
-.heat-read { margin-top: var(--sm); min-height: 20px; }
 
 /* states */
 .state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--sm); padding: var(--xxl) var(--lg); }
@@ -585,7 +580,6 @@ input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 
   .chip:hover { border-color: var(--brand); }
   .opt:hover { border-color: var(--line-strong); }
   .opt.on-map:hover { border-color: var(--brand); }
-  .heat button:hover { outline: 2px solid var(--brand); outline-offset: 1px; }
   .bars .b:hover i { outline: 2px solid var(--brand); outline-offset: 1px; }
   a.st:hover span { color: var(--ink); text-decoration: underline; }
   .link:hover { text-decoration-color: currentColor; }
@@ -1035,6 +1029,7 @@ p .mline { margin-right: 12px; vertical-align: -1px; }
 .home-pick .hp-head small { color: var(--muted); font-size: 13px; line-height: 18px; }
 .hp-routes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 12px; }
 .hp-btns { display: flex; gap: 8px; }
+.hp-credit { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 14px; }
 .hp-btns .btn { flex: 1; min-width: 0; min-height: 42px; padding: 0 10px; font-size: 14px; white-space: nowrap; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .home-pick { animation: none; } }
 .map-dock.swap { animation: none; }
@@ -1274,6 +1269,25 @@ html.mp-open, html.mp-open body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .line-pick a, .lp-bar, .lp-thumb { transition: none; } }
 .load-head { display: flex; align-items: center; gap: var(--sm); margin: 0 0 var(--sm); }
 .load-time { display: block; margin-top: var(--sm); }
+/* stop and station pages: a time slider in place of the day chart; the track carries the day's colours */
+.cs-read { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-height: 40px; margin: var(--sm) 0 0; }
+.cs-time { font-size: 15px; color: var(--ink); }
+.cs-word { font: 600 22px/1.2 Archivo, sans-serif; color: var(--ink); }
+.cs-sub { flex-basis: 100%; color: var(--muted); font-size: 13px; }
+.cs-read .crowd-fig { font-size: 22px; }
+input.cs-range::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--heat); }
+input.cs-range::-webkit-slider-thumb { margin-top: -9px; }
+input.cs-range::-moz-range-track { height: 10px; border-radius: 5px; background: var(--heat); }
+input.cs-range::-moz-range-progress { background: transparent; }
+/* the stop's own bus or the station's train, floating over its spot on the map */
+.v3d { position: relative; width: 100%; height: 100%; }
+.v3d-pin { background: none; border: 0; }
+.cs-word.lv-Comfortable { color: var(--c1); } .cs-word.lv-Moderate { color: var(--c2); } .cs-word.lv-Busy { color: var(--c3); } .cs-word.lv-Packed { color: var(--c4); }
+.v3d .veh { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; animation: v3d-bob 3.6s ease-in-out infinite; }
+.v3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.v3d.live .veh { display: none; }
+@keyframes v3d-bob { 50% { transform: translateY(-5px); } }
+@media (prefers-reduced-motion: reduce) { .v3d .veh { animation: none; } }
 .load-sum { min-height: 60px; margin-top: var(--sm); }
 
 /* ---------- the blue dot (Home and Choose on map) ----------
@@ -1287,6 +1301,16 @@ html.mp-open, html.mp-open body { overflow: hidden; }
   transition: opacity 240ms ease, transform 240ms var(--ease-out); }
 .ad.up .ad-dot { transform: translateY(-16px) scale(1.06); box-shadow: 0 12px 18px rgba(28, 79, 156, .3), 0 0 0 0 rgba(47, 116, 234, 0); }
 .ad.up .ad-shade { opacity: 1; transform: scale(1); }
+.ad-pin { display: none; position: absolute; left: -16px; top: -41px; width: 32px; height: 42px; overflow: visible;
+  filter: drop-shadow(0 3px 5px rgba(120, 20, 20, .35)); transition: transform 240ms var(--ease-out); }
+.ad-pin path { fill: #E0393E; stroke: #FFFFFF; stroke-width: 2.5; }
+.ad-pin circle { fill: #FFFFFF; }
+.ad.to .ad-dot { display: none; }
+.ad.to .ad-pin { display: block; }
+.ad.up .ad-pin { transform: translateY(-14px); }
+.ad-far { position: absolute; left: 0; top: 16px; transform: translateX(-50%); white-space: nowrap; padding: 2px 8px; border-radius: 999px;
+  background: var(--surface); color: var(--ink); font-size: 11.5px; line-height: 16px; font-weight: 600; box-shadow: 0 1px 4px rgba(16, 24, 40, .25); }
+.ad-far[hidden] { display: none; }
 .ad.drop .ad-dot::after { animation: ad-ping 720ms var(--ease-out); }
 @keyframes ad-ping { from { opacity: .6; transform: scale(1); } to { opacity: 0; transform: scale(3.4); } }
 .pin-me { width: 12px; height: 12px; flex-shrink: 0; box-sizing: border-box; border-radius: 50%; background: #2F74EA; border: 2px solid #FFFFFF; box-shadow: 0 0 0 1px rgba(28, 79, 156, .4); }

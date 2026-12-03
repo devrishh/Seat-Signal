@@ -3,3 +3,4 @@ pandas>=2.0
 rapidfuzz>=3.0     # build_geometry.py, build_metro.py
 scipy>=1.11        # build_feeder.py
 shapely>=2.0       # feeder_stations.py, build_feeder.py
+osmium>=4.0       # build_walk.py, osm_extract.py
