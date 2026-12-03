@@ -1023,6 +1023,20 @@ p .mline { margin-right: 12px; vertical-align: -1px; }
 .map-dock { position: relative; margin-top: var(--sm); padding: 12px 14px; border-radius: 14px; background: var(--surface); color: var(--ink);
   box-shadow: 0 0 0 1px var(--line), 0 6px 18px rgba(0, 0, 0, .10); animation: dock-in 200ms var(--ease-out); }
 .map-dock[hidden] { display: none; }
+/* Home: a tapped bus or metro's card, floating over the map just above the sheet (on wide screens, at the map card's foot) */
+.home-pick { position: absolute; z-index: 1001; left: 12px; right: 12px; bottom: calc(var(--hm-cover, 0px) + 26px); max-width: 420px; padding: 12px 14px; border-radius: 16px;
+  background: var(--surface); color: var(--ink); box-shadow: 0 12px 32px rgba(16, 24, 40, .22), 0 0 0 1px var(--line); animation: hp-in 260ms cubic-bezier(.22, .9, .25, 1); cursor: default; }
+.home-pick.on-sheet { position: fixed; z-index: 40; max-width: none; }
+@keyframes hp-in { from { opacity: 0; transform: translateY(10px); } }
+.home-pick .hp-head { display: flex; align-items: center; gap: 10px; padding-right: 30px; }
+.home-pick .hp-veh { width: 54px; height: auto; flex: none; }
+.home-pick .hp-head span { display: flex; flex-direction: column; min-width: 0; }
+.home-pick .hp-head b { font-size: 16px; line-height: 21px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-pick .hp-head small { color: var(--muted); font-size: 13px; line-height: 18px; }
+.hp-routes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 12px; }
+.hp-btns { display: flex; gap: 8px; }
+.hp-btns .btn { flex: 1; min-width: 0; min-height: 42px; padding: 0 10px; font-size: 14px; white-space: nowrap; text-decoration: none; }
+@media (prefers-reduced-motion: reduce) { .home-pick { animation: none; } }
 .map-dock.swap { animation: none; }
 @keyframes dock-in { from { opacity: 0; transform: translateY(-6px); } }
 .map-dock-x { position: absolute; top: 9px; right: 9px; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 50%;

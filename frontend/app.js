@@ -744,7 +744,7 @@ async function pageHome() {
   const n = nowIST();
   const greet = n.minute < 720 ? "Good morning" : n.minute < 1020 ? "Good afternoon" : "Good evening";
   const tiles = [["#/plan", "route", "Plan a trip", "Bus or metro, with how full each ride is"], ["#/load", "map", "Crowding map", "Every route, stretch by stretch"],
-    ["#/routes?mode=metro", "metro", "Metro lines", "How full each line is now"], ["#/routes", "bus-ac", "Find a route", "Any bus route and its live buses"],
+    ["#/routes?mode=metro", "metro", "Metro lines", "How full each line is now"], ["#/routes", "bus", "Find a route", "Any bus route and its live buses"],
     ["#/best", "clock", "Best time to travel", "The calmest time for your trip"], ["#/stops", "stop", "Stops and stations", "Every bus at a stop, every train at a station"]];
   document.documentElement.classList.add("home-map");
   // the search: one glass bar with the mic in it, floating over the map on phones (outside the sheet, which moves)
@@ -804,6 +804,8 @@ function homeMap() {
   mapEl.insertAdjacentHTML("beforeend", `<div class="home-aim">${aimDot()}<span class="ad-tip" id="home-tip" aria-live="polite"></span></div>`);
   const aimEl = $(".home-aim", mapEl), dot = $(".ad", aimEl), tip = $("#home-tip"), go = $("#home-go");
   let ax = 0, ay = 0, y = 0, at = 1, snaps = [0, 0, 0], sheetPan = false, look = 0;
+  let pickCard = null, walk = null;                // the card of a tapped bus or metro, and the walk line to it
+  const unpick = () => { pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; };
   const aimAt = () => m.containerPointToLatLng([ax, ay]);
   function placeAim(anim) {
     const W = mapEl.clientWidth, H = mapEl.clientHeight;
@@ -822,6 +824,7 @@ function homeMap() {
   const measure = () => { const H = sheet.offsetHeight; snaps = [barBottom(), Math.round(H * 0.46), Math.max(0, H - head.offsetHeight - 64)]; };   // under the search, half, a peek
   const set = (v, anim) => { y = v; sheet.classList.toggle("settle", !!anim); sheet.style.transform = `translate3d(0, ${v}px, 0)`; };
   function snap(i, anim = true) {
+    if (i < 2) unpick();                            // the sheet opened over the card: the card goes
     measure(); at = i;
     set(wide() ? 0 : snaps[i], anim && !still());
     body.style.paddingBottom = `calc(${wide() ? 0 : snaps[i]}px + var(--xl))`;
@@ -898,22 +901,47 @@ function homeMap() {
     go.href = goHref(); say(here.name);
   }
   go.onclick = () => { go.href = goHref(); };
-  const toDot = (s) => { const p = m.latLngToContainerPoint([s.lat, s.lon]); m.panBy([p.x - ax, p.y - ay], { duration: 0.35 }); };
+  // a bus or metro tapped: a card with what runs there, how far it is, and a walking line to it (your start stays put)
+  const showStop = async (s) => {
+    unpick();
+    const metro = !!s.station, here = aimAt(), d = m.distance(here, [s.lat, s.lon]), mins = Math.max(1, Math.round((d * 1.3) / 75));   // streets are ~1.3x the straight line; 75 m a minute
+    walk = L.polyline([here, [s.lat, s.lon]], { color: "#1C4F9C", weight: 4, opacity: 0.85, dashArray: "1 9", lineCap: "round", interactive: false }).addTo(m);
+    const card = pickCard = document.createElement("div");
+    card.className = "home-pick"; card.setAttribute("role", "region"); card.setAttribute("aria-label", s.name);
+    card.innerHTML = `<button type="button" class="map-dock-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <div class="hp-head">${veh(metro ? "metro" : "bus", "hp-veh")}<span><b>${esc(s.name)}</b><small>${metro ? "Metro station" : "Bus stop"} · ${metres(d)} · ${mins} min walk</small></span></div>
+      <div class="hp-routes">${metro ? (s.line_names || []).map((n, i) => lineChip({ name: n, color: s.line_colors[i] })).join("") : `<span class="t-small muted">Loading</span>`}</div>
+      <div class="hp-btns">${takeMe([s.lat, s.lon], metro, [here.lat, here.lng], "btn primary")}<a class="btn secondary" href="${metro ? `#/station/${enc(s.key)}` : `#/stop/${enc(s.key)}`}">${metro ? "Station details" : "Every bus here"}</a></div>`;
+    L.DomEvent.disableClickPropagation(card); L.DomEvent.disableScrollPropagation(card);
+    $(".map-dock-x", card).onclick = unpick;
+    if (wide()) mapEl.appendChild(card);
+    else {                                          // phones: lower the sheet and lay the card over it, just above the tab bar, so the map stays clear
+      if (at < 2) snap(2);
+      const bar = $(".tabbar"); card.style.bottom = `${(bar ? innerHeight - bar.getBoundingClientRect().top : 0) + 10}px`;
+      card.classList.add("on-sheet"); mapEl.parentElement.appendChild(card);
+    }
+    if (metro) return;
+    const r = await api(`/api/stop/${enc(s.key)}`).catch(() => null);
+    if (pickCard !== card) return;
+    const seen = new Set(), rts = (r?.routes || []).filter((x) => !seen.has(x.number) && seen.add(x.number));
+    $(".hp-routes", card).innerHTML = rts.length ? rts.slice(0, 8).map((x) => plate(x, "sm")).join("") + (rts.length > 8 ? `<a class="t-small-strong link" href="#/stop/${enc(s.key)}">+${rts.length - 8} more</a>` : "")
+      : `<span class="t-small muted">No routes found</span>`;
+  };
   // floats stay in the map you can see (above the sheet), clear of the place name over the dot
   const seen = () => ({ x0: 0, y0: barBottom(), x1: mapEl.clientWidth, y1: (wide() ? mapEl.clientHeight : y) - 26 });   // clear of the map's credits line
-  nearbyFloats(m, { aimAt, quiet: () => sheetPan, onPick: toDot, view: seen, avoid: () => {   // the name comes back over the dot as they rise
+  nearbyFloats(m, { aimAt, quiet: () => sheetPan, onPick: showStop, view: seen, avoid: () => {   // the name comes back over the dot as they rise
     const w = Math.max(100, tip.offsetWidth) / 2 + 6;
     return [[ax - w, ay - 36 - Math.max(34, tip.offsetHeight) - 4, ax + w, ay - 34]];
   } });
   let dropT;
-  m.on("movestart", () => { if (sheetPan) return; look++; clearTimeout(dropT); liftDot(dot, true); tip.classList.add("hide"); });
+  m.on("movestart", () => { if (sheetPan) return; unpick(); look++; clearTimeout(dropT); liftDot(dot, true); tip.classList.add("hide"); });
   m.on("moveend", () => {
     if (sheetPan) { sheetPan = false; return; }
     dropT = setTimeout(() => dot.classList.contains("up") && liftDot(dot, false), 60);
     clearTimeout(read.t); read.t = setTimeout(read, 500);
   });
   m.on("click", (e) => { const p = e.containerPoint; m.panBy([p.x - ax, p.y - ay], { duration: 0.35 }); });
-  stationsLayer(m, { tap: toDot }).catch(() => {});        // a station tapped goes under the dot, like the chips
+  stationsLayer(m, { tap: showStop }).catch(() => {});      // a station tapped opens the same card
 
   // found you: zoom out just enough that your nearest stops and stations fit in the map you can see
   const flyHere = async (c) => {
@@ -1250,7 +1278,7 @@ function nearbyFloats(m, { aimAt, onPick, quiet = () => false, wait = 500, view 
         const r = [p.x + lx, p.y + ly, p.x + lx + lw, p.y + ly + lh];
         if (inside(r) && !hits(r, taken)) { lab = [lx, ly, lw, mini]; taken.push(r); break; }
       }
-      placed.push({ s, st, sub, lab, kind: st ? "metro" : s.ac ? "bus-ac" : "bus" });
+      placed.push({ s, st, sub, lab, kind: st ? "metro" : "bus" });   // every bus is the green one (AC or not)
     }
     if (!placed.length) return;
     group = L.layerGroup(placed.map(({ s, st, sub, lab, kind }, i) => {
@@ -1514,7 +1542,7 @@ function showTripOnMap(o, i) {
     // Airbnb-style pins: a name pill over a dot in the line's colour; tap for a card with "Take me to the stop"
     const metro = l.mode === "metro", what = metro ? lineFull({ name: l.line_name }) : l.route.number;
     const pin = (p, kind, key, name, note, v) => p && L.marker(p, {
-        icon: L.divIcon({ className: `map-pin pin-${kind}`, iconSize: null, html: `<span class="pin-pill">${kind === "board" ? veh(metro ? "metro" : l.route?.ac ? "bus-ac" : "bus", "pin-veh") : ""}${esc(name)}</span><i class="pin-dot"></i>` }),
+        icon: L.divIcon({ className: `map-pin pin-${kind}`, iconSize: null, html: `<span class="pin-pill">${kind === "board" ? veh(metro ? "metro" : "bus", "pin-veh") : ""}${esc(name)}</span><i class="pin-dot"></i>` }),
         keyboard: true, title: note, zIndexOffset: kind === "board" ? 1000 : 900, riseOnHover: true })
       .on("click", (e) => openCard(planMap, stopPopup({ key, name, note, lat: p[0], lon: p[1], from: kind === "board" && n === 0 ? lastPlan?.origin_point : null }), e.target))
       .on("add", (e) => { const c = metro ? l.color : v != null ? fillOf(v) : null; if (c) e.target.getElement()?.style.setProperty("--dc", c); }).addTo(tripLayer);

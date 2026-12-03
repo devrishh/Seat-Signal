@@ -97,7 +97,7 @@
     "Cancel": "रद्द करें", "Use this time": "यह समय चुनें", "Go back to live time": "लाइव समय पर लौटें", "Departure time": "निकलने का समय",
     "Back to live time": "लाइव समय पर लौटें",
     // levels
-    "Comfortable": "आरामदायक", "Seats free": "सीटें खाली", "Show fewer": "कम दिखाएँ", "Bus or metro, with how full each ride is": "बस या मेट्रो, हर सफ़र में कितनी भीड़ है", "Every route, stretch by stretch": "हर रूट, हिस्से-दर-हिस्से",
+    "Comfortable": "आरामदायक", "Seats free": "सीटें खाली", "Show fewer": "कम दिखाएँ", "No routes found": "कोई रूट नहीं मिला", "Loading": "लोड हो रहा है", "Bus or metro, with how full each ride is": "बस या मेट्रो, हर सफ़र में कितनी भीड़ है", "Every route, stretch by stretch": "हर रूट, हिस्से-दर-हिस्से",
     "How full each line is now": "हर लाइन अभी कितनी भरी है", "Any bus route and its live buses": "कोई भी बस रूट और उसकी लाइव बसें", "The calmest time for your trip": "आपकी यात्रा का सबसे शांत समय",
     "Every bus at a stop, every train at a station": "स्टॉप की हर बस, स्टेशन की हर ट्रेन", "To the next stop: seats free": "अगले स्टॉप तक: सीटें खाली", "Few seats": "कुछ सीटें", "Standing room": "खड़े होने की जगह", "Moderate": "मध्यम", "Busy": "भीड़", "Packed": "खचाखच",
     // tour
@@ -374,6 +374,8 @@
     [/^(comfortable|moderate|busy|packed), seat chance (\d+)%$/, (m) => `${lv(m[1])}, सीट की संभावना ${m[2]}%`],
     [/^(comfortable|moderate|busy|packed) from here$/, (m) => `यहाँ से ${lv(m[1])}`],
     [/^(Comfortable|Moderate|Busy|Packed) when you board, (\d+)% chance of a seat$/, (m) => `चढ़ते समय ${lv(m[1])}, सीट की ${m[2]}% संभावना`],
+    [/^(Bus stop|Metro station) · (.+) · (\d+) min walk$/, (m) => `${m[1] === "Bus stop" ? "बस स्टॉप" : "मेट्रो स्टेशन"} · ${m[2].replace(/ m$/, " मीटर").replace(/ km$/, " किमी")} · ${m[3]} मिनट पैदल`],
+    [/^\+(\d+) more$/, (m) => `+${m[1]} और`],
     [/^Show all recent searches \((\d+)\)$/, (m) => `सभी हाल की खोजें दिखाएँ (${m[1]})`],
     [new RegExp(`^To the next stop: ${CRX}$`), (m) => `अगले स्टॉप तक: ${cr(m[1])}`],
     [/^Change buses at (.+)\. Walk about 3 minutes, then wait about (\d+) minutes? \((.+)\)\.$/, (m) => `${m[1]} पर बस बदलें। लगभग 3 मिनट पैदल, फिर लगभग ${min(m[2])} इंतज़ार (${tr1(m[3]) ?? m[3]})।`],
