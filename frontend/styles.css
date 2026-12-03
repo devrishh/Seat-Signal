@@ -1028,9 +1028,9 @@ p .mline { margin-right: 12px; vertical-align: -1px; }
 .home-pick .hp-head b { font-size: 16px; line-height: 21px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-pick .hp-head small { color: var(--muted); font-size: 13px; line-height: 18px; }
 .hp-routes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 12px; }
-.hp-btns { display: flex; gap: 8px; }
+.hp-btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .hp-credit { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 14px; }
-.hp-btns .btn { flex: 1; min-width: 0; min-height: 42px; padding: 0 10px; font-size: 14px; white-space: nowrap; text-decoration: none; }
+.hp-btns .btn { flex: 1 1 auto; min-height: 42px; padding: 0 16px; font-size: 14px; white-space: nowrap; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .home-pick { animation: none; } }
 .map-dock.swap { animation: none; }
 @keyframes dock-in { from { opacity: 0; transform: translateY(-6px); } }
@@ -1455,4 +1455,4 @@ input.cs-range::-moz-range-progress { background: transparent; }
 @media (prefers-reduced-motion: reduce) {
   .ad-dot, .ad-shade, .nf-w, .nf-veh, .hs-search, .hs-speak, .hs, .home-aim, .ad-tip, .hs-fav svg, .hs-speak svg, .home-map-el .leaflet-bottom { animation: none !important; transition: none !important; }
 }
-
+.hs.gone { visibility: hidden; transition: transform 320ms var(--ease-out), visibility 0s 320ms; }

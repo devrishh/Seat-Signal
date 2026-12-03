@@ -31,7 +31,32 @@ URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 TIMEOUT_S = 4
 LIVE_S, USUAL_S = 5 * 60, 6 * 3600
 LOW, HIGH = 0.75, 2.0        # a factor outside this is more likely a bad route match than traffic
+WALK_S = 24 * 3600            # a walking route doesn't change with traffic: keep it a day
 PAUSE_S = 10 * 60             # after Google refuses the key (billing, API off), wait before asking again
+
+
+def _ll(p):
+    return {"location": {"latLng": {"latitude": round(p[0], 6), "longitude": round(p[1], 6)}}}
+
+
+def decode(s: str) -> list[tuple[float, float]]:
+    """Google's encoded polyline to (lat, lon) points."""
+    out, i, la, lo = [], 0, 0, 0
+    while i < len(s):
+        for which in (0, 1):
+            shift = v = 0
+            while True:
+                c = ord(s[i]) - 63; i += 1
+                v |= (c & 0x1F) << shift; shift += 5
+                if c < 0x20:
+                    break
+            d = ~(v >> 1) if v & 1 else v >> 1
+            if which:
+                lo += d
+            else:
+                la += d
+        out.append((la / 1e5, lo / 1e5))
+    return out
 
 
 def _key(root: Path) -> str:
@@ -56,14 +81,43 @@ class Traffic:
 
     def _drive(self, pts: list[tuple[float, float]], when: datetime | None) -> float | None:
         """Seconds to drive through pts (first to last, the rest as pass-through points)."""
-        ll = lambda p: {"location": {"latLng": {"latitude": round(p[0], 6), "longitude": round(p[1], 6)}}}
-        body = {"origin": ll(pts[0]), "destination": ll(pts[-1]), "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE"}
+        body = {"origin": _ll(pts[0]), "destination": _ll(pts[-1]), "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE"}
         if len(pts) > 2:
-            body["intermediates"] = [dict(ll(p), via=True) for p in pts[1:-1]]
+            body["intermediates"] = [dict(_ll(p), via=True) for p in pts[1:-1]]
         if when:
             body["departureTime"] = when.strftime("%Y-%m-%dT%H:%M:%SZ")
+        j = self._post(body, "routes.duration")
+        if j is None:
+            return None
+        d = ((j.get("routes") or [{}])[0].get("duration") or "").rstrip("s")
+        try:
+            return float(d) if d else None
+        except ValueError:
+            return None
+
+    def walk(self, a: tuple[float, float], b: tuple[float, float]):
+        """Google's walking route from a to b: (metres, seconds, [(lat, lon), ...]), or None. Cached a day."""
+        if not self.on:
+            return None
+        def ask():
+            j = self._post({"origin": _ll(a), "destination": _ll(b), "travelMode": "WALK"},
+                           "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline")
+            r = ((j or {}).get("routes") or [{}])[0]
+            line = (r.get("polyline") or {}).get("encodedPolyline")
+            if not line:
+                return None
+            return r.get("distanceMeters", 0), float((r.get("duration") or "0s").rstrip("s") or 0), decode(line)
+        k = ("walk", round(a[0], 4), round(a[1], 4), round(b[0], 4), round(b[1], 4))
+        v = self._cached(k, WALK_S, ask)
+        if v is None:                                 # don't remember a failure: the next tap asks again
+            with self._lock:
+                self._cache.pop(k, None)
+        return v
+
+    def _post(self, body: dict, mask: str) -> dict | None:
+        """One Routes API call; None when Google refuses or is slow (refusals pause all calls a while)."""
         req = urllib.request.Request(URL, data=json.dumps(body).encode(), method="POST", headers={
-            "Content-Type": "application/json", "X-Goog-Api-Key": self.key, "X-Goog-FieldMask": "routes.duration"})
+            "Content-Type": "application/json", "X-Goog-Api-Key": self.key, "X-Goog-FieldMask": mask})
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
                 j = json.load(r)
@@ -73,14 +127,10 @@ class Traffic:
             if e.code in (400, 401, 403):          # key, billing or API problem: stop asking for a while
                 self._paused_until = time.time() + PAUSE_S
             return None
-        except Exception as e:                        # slow or unreachable: this leg keeps its usual time
+        except Exception as e:                        # slow or unreachable: the caller keeps its fallback
             self.last_error = f"{type(e).__name__}: {e}"
             return None
-        d = ((j.get("routes") or [{}])[0].get("duration") or "").rstrip("s")
-        try:
-            return float(d) if d else None
-        except ValueError:
-            return None
+        return j
 
     def _cached(self, key: tuple, ttl: float, fn):
         now = time.time()
@@ -110,3 +160,8 @@ class Traffic:
             return None
         self.last_error = None
         return min(HIGH, max(LOW, live / usual))
+
+
+if __name__ == "__main__":                            # self-check: Google's own example polyline
+    assert decode("_p~iF~ps|U_ulLnnqC_mqNvxq`@") == [(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]
+    print("decode ok")

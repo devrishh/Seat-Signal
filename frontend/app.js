@@ -715,10 +715,10 @@ function fitControl(m, label, fn) {
 }
 /* Directions in Google Maps, on foot, to a stop or station: from the trip's start place when there is one,
    otherwise from wherever the phone is. */
-const directionsUrl = ([la, lo], from, walk = true) => `https://www.google.com/maps/dir/?api=1&destination=${(+la).toFixed(6)},${(+lo).toFixed(6)}${walk ? "&travelmode=walking" : ""}${from ? `&origin=${(+from[0]).toFixed(6)},${(+from[1]).toFixed(6)}` : ""}`;
-// on foot only when it's close: within 1 km of where you are (or, before that's known, of the trip's start);
-// further, or with no location at all, Google Maps picks bus, metro or car itself
-const walkable = (p, from) => { const me = myCoords ? [myCoords.latitude, myCoords.longitude] : from; return !!me && L.latLng(me).distanceTo(p) < 1000; };
+const directionsUrl = ([la, lo], from, walk = null) => `https://www.google.com/maps/dir/?api=1&destination=${(+la).toFixed(6)},${(+lo).toFixed(6)}${walk == null ? "" : `&travelmode=${walk ? "walking" : "driving"}`}${from ? `&origin=${(+from[0]).toFixed(6)},${(+from[1]).toFixed(6)}` : ""}`;
+// on foot up to 1 km from where you are (or, before that's known, from the trip's start), by car beyond;
+// with no location at all (null) Google Maps picks the mode itself
+const walkable = (p, from) => { const me = myCoords ? [myCoords.latitude, myCoords.longitude] : from; return me ? L.latLng(me).distanceTo(p) <= 1000 : null; };
 const goUrl = (p, from) => directionsUrl(p, from, walkable(p, from));
 const takeMe = (p, metro, from, cls = "btn secondary") => p ? `<a class="${cls} take-me" href="${goUrl(p, from)}" data-to="${p[0]},${p[1]}"${from ? ` data-from="${from[0]},${from[1]}"` : ""} target="_blank" rel="noopener">${walkable(p, from) ? IC.walk : IC.map}<span>${metro === "pin" ? "Take me there" : metro ? "Take me to the station" : "Take me to the stop"}</span></a>` : "";
 const mapKey = (extra = "") => `<div class="map-key t-caption">${LEVELS.map((l) => `<span><i style="background:${css(FILL[l])}"></i>${l}</span>`).join("")}${extra}</div>`;
@@ -823,7 +823,7 @@ function homeMap() {
   // the dot sits in the middle of the map you can see: above the sheet on phones, right of the panel when wide
   mapEl.insertAdjacentHTML("beforeend", `<div class="home-aim">${aimDot()}<span class="ad-tip" id="home-tip" aria-live="polite"></span></div>`);
   const aimEl = $(".home-aim", mapEl), dot = $(".ad", aimEl), tip = $("#home-tip"), go = $("#home-go");
-  let ax = 0, ay = 0, y = 0, at = 1, snaps = [0, 0, 0], sheetPan = false, look = 0;
+  let ax = 0, ay = 0, y = 0, at = 1, snaps = [0, 0, 0, 0], sheetPan = false, look = 0;
   let pickCard = null, walk = null, floats = null;                // the card of a tapped bus or metro, and the walk line to it
   const unpick = () => { if (pickCard) $("#home-tip")?.classList.remove("hide"); pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; };
   const aimAt = () => m.containerPointToLatLng([ax, ay]);
@@ -840,13 +840,14 @@ function homeMap() {
     m.panBy([-dx, -dy], anim ? { animate: true, duration: 0.36, easeLinearity: 0.4 } : { animate: false });
     if (!anim) sheetPan = false;
   }
-  // the sheet: three heights, dragged by its top (handle and search), flicked to the next height
-  const measure = () => { const H = sheet.offsetHeight; snaps = [barBottom(), Math.round(H * 0.46), Math.max(0, H - head.offsetHeight - 64)]; };   // under the search, half, a peek
+  // the sheet: under the search, half, a peek, or gone (the whole map; Home brings it back), dragged by its top, flicked on
+  const measure = () => { const H = sheet.offsetHeight; snaps = [barBottom(), Math.round(H * 0.46), Math.max(0, H - head.offsetHeight - 64), H + 8]; };
   const set = (v, anim) => { y = v; sheet.classList.toggle("settle", !!anim); sheet.style.transform = `translate3d(0, ${v}px, 0)`; };
   function snap(i, anim = true) {
     if (i < 2) unpick();                            // the sheet opened over the card: the card goes
     measure(); at = i;
     set(wide() ? 0 : snaps[i], anim && !still());
+    sheet.classList.toggle("gone", !wide() && i === 3);              // hidden: out of the way of taps and screen readers
     body.style.paddingBottom = `calc(${wide() ? 0 : snaps[i]}px + var(--xl))`;
     mapEl.style.setProperty("--hm-cover", `${wide() ? 0 : Math.max(0, mapEl.clientHeight - snaps[i] + 6)}px`);
     placeAim(anim && !still());
@@ -868,7 +869,7 @@ function homeMap() {
     drag.t = e.timeStamp; drag.last = e.clientY;
     let v = drag.s0 + dy;
     if (v < snaps[0]) v = snaps[0] - Math.sqrt(snaps[0] - v) * 2;          // a little give past either end
-    else if (v > snaps[2]) v = snaps[2] + Math.sqrt(v - snaps[2]) * 2;
+    else if (v > snaps[3]) v = snaps[3];
     set(v, false);
   });
   const release = (e) => {
@@ -885,6 +886,7 @@ function homeMap() {
   head.addEventListener("pointerup", release); head.addEventListener("pointercancel", release);
   head.addEventListener("click", (e) => { if (head.dataset.dragged) { e.preventDefault(); e.stopPropagation(); } }, true);
   $(".hs-grab", sheet).onclick = () => snap(at === 1 ? 0 : at === 0 ? 2 : 1);
+  sheet.classList.remove("gone");
   snap(1, false);
   homeUI = {                                     // the tour: open the sheet and scroll it (never the page) to a part of it
     reveal(el) {
@@ -935,14 +937,14 @@ function homeMap() {
       <div class="hp-btns">${takeMe([s.lat, s.lon], metro, [here.lat, here.lng], "btn primary")}<a class="btn secondary" href="${metro ? `#/station/${enc(s.key)}` : `#/stop/${enc(s.key)}`}">${metro ? "Station details" : "Every bus here"}</a></div>`;
     L.DomEvent.disableClickPropagation(card); L.DomEvent.disableScrollPropagation(card);
     $(".map-dock-x", card).onclick = unpick;
-    // the walk by street and footpath (OpenStreetMap), drawn from the dot; no line at all if there's no route
+    // the walk by street and footpath (Google, else OpenStreetMap), drawn from the dot; no line at all if there's no route
     api(`/api/walk?a=${here.lat.toFixed(5)},${here.lng.toFixed(5)}&b=${s.lat},${s.lon}`).then((w) => {
       if (pickCard !== card || !alive(m)) return;
       $("#home-tip")?.classList.add("hide");          // the place name would sit on the route
       walk = L.layerGroup([L.polyline(w.line, { color: "#FFFFFF", weight: 9, opacity: 0.95, lineCap: "round", lineJoin: "round", interactive: false }),
         L.polyline(w.line, { color: "#1C4F9C", weight: 5, dashArray: "1 8", lineCap: "round", lineJoin: "round", interactive: false })]).addTo(m);
       $(".hp-sub", card).textContent = `${metro ? "Metro station" : "Bus stop"} · ${metres(w.metres)} · ${w.minutes} min walk`;
-      card.insertAdjacentHTML("beforeend", `<p class="hp-credit">Walking route © OpenStreetMap contributors</p>`);
+      if (w.source === "osm") card.insertAdjacentHTML("beforeend", `<p class="hp-credit">Walking route © OpenStreetMap contributors</p>`);   // Google's sits on the map already
     }).catch(() => {});
     if (wide()) mapEl.appendChild(card);
     else {                                          // phones: lower the sheet and lay the card over it, just above the tab bar, so the map stays clear
@@ -2518,6 +2520,8 @@ function render({ quiet = false } = {}) {
 }
 
 window.addEventListener("hashchange", () => render());
+// Home while on Home: back to how it opens (sheet at half, list at the top, no card); a new hash would do this by itself
+document.addEventListener("click", (e) => { if (e.target.closest?.('a[data-nav="home"]') && /^#?\/?$/.test(location.hash)) { e.preventDefault(); render(); } });
 setupWhen();
 tick();                 // sets live time; renders once because the slot is new
 setInterval(tick, 20000);

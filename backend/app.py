@@ -198,20 +198,25 @@ def live_buses_on(rid: str):
 @app.get("/api/walk")
 def walk(a: str, b: str):
     """Walking route by street and footpath between two points given as "lat,lon", at most 3 km apart:
-    metres, minutes (at 75 m a minute) and the line to draw. From OpenStreetMap (ODbL)."""
+    metres, minutes and the line to draw, and where it came from: Google's Routes API (the server key that
+    live traffic uses) when it answers, else our OpenStreetMap network (ODbL) at 75 m a minute."""
     try:
         (y0, x0), (y1, x1) = [tuple(float(v) for v in p.split(",")) for p in (a, b)]
     except ValueError:
         raise HTTPException(400, "a and b must be lat,lon")
-    if not WALK.on or not all(28.38 <= y <= 28.90 and 76.80 <= x <= 77.55 for y, x in ((y0, x0), (y1, x1))):
+    if not all(28.38 <= y <= 28.90 and 76.80 <= x <= 77.55 for y, x in ((y0, x0), (y1, x1))):
         raise HTTPException(404, "No walking route outside Delhi")
     if np.hypot(y1 - y0, (x1 - x0) * np.cos(np.radians(y0))) * 111195 > 3000:
         raise HTTPException(400, "Too far to walk")
-    r = WALK.route((y0, x0), (y1, x1))
+    g = TRAFFIC.walk((y0, x0), (y1, x1))
+    if g:
+        m, sec, pts = g
+        return {"metres": round(m), "minutes": max(1, round(sec / 60)), "line": [[round(p, 5), round(q, 5)] for p, q in pts], "source": "google"}
+    r = WALK.route((y0, x0), (y1, x1)) if WALK.on else None
     if not r:
         raise HTTPException(404, "No walking route found")
     m, pts = r
-    return {"metres": round(m), "minutes": max(1, round(m / 75)), "line": [[round(p, 5), round(q, 5)] for p, q in pts]}
+    return {"metres": round(m), "minutes": max(1, round(m / 75)), "line": [[round(p, 5), round(q, 5)] for p, q in pts], "source": "osm"}
 
 
 @app.get("/api/live_debug/{rid}", include_in_schema=False)
