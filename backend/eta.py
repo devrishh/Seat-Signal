@@ -19,7 +19,8 @@ import urllib.request
 from pathlib import Path
 
 URL = "https://dts-backend.transportstack.in/api/serviceset/journey-planner/multi_modal"
-TIMEOUT_S = 9           # the service sometimes takes 20 s; past this the card just goes without
+TIMEOUT_S = 20          # the service sometimes takes 20 s; a plan waits only ETA_BUDGET_S, a late answer is cached for the next look
+FAIL_S = 90             # a leg the service failed on isn't asked again for this long, so a repeat look doesn't wait on it
 CACHE_S = 15 * 60          # the same leg at the same 5-minute time is asked once per 15 minutes
 CACHE_MAX = 4000
 
@@ -61,7 +62,9 @@ class EtaCalc:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
                 j = json.loads(r.read().decode("utf-8", "replace"))
         except Exception:
-            return None                                    # down or slow: no second opinion this time
+            with self._lock:
+                self._cache[ck] = (now - CACHE_S + FAIL_S, None)   # down or slow: no second opinion for a while
+            return None
         out = dict(minutes=None, routes=[], departure=None, every=None)
         for opt in j.get("data") or []:
             for leg in (opt.get("directions") or {}).get("routes") or []:

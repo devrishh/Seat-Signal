@@ -96,31 +96,40 @@ class Live:
         self.route_map = route_map          # GTFS route_id -> our route id
         self.at, self.by_route, self.feed_ts = 0.0, {}, 0
         self.lock = threading.Lock()
+        self.first = threading.Event()      # set once the feed has been read
 
     @property
     def on(self) -> bool:
         return bool(self.key and self.route_map)
 
     def buses(self) -> dict[str, list[dict]]:
-        """Our route id -> buses on it now. Empty if the feed can't be reached."""
+        """Our route id -> buses on it now. Empty if the feed can't be reached.
+        A stale copy is refreshed in the background (the feed can take 6 s), so callers never wait on it,
+        except the very first time, and then only briefly."""
         if not self.on:
             return {}
         with self.lock:
-            if time.time() - self.at < CACHE_S:
-                return self.by_route
-            self.at = time.time()           # also rate-limits retries when the feed is down
-            try:
-                req = urllib.request.Request(FEED, headers={"x-api-key": self.key})
-                with urllib.request.urlopen(req, timeout=6) as r:
-                    ts, buses = parse(r.read())
-            except Exception:
-                return self.by_route         # keep the last good copy for a while
-            now = ts or int(time.time())
-            out: dict[str, list[dict]] = {}
-            for x in buses:
-                rid = self.route_map.get(x["route"])
-                if rid and now - x["ts"] <= MAX_AGE_S:
-                    x["age"] = max(0, now - x["ts"])
-                    out.setdefault(rid, []).append(x)
-            self.by_route, self.feed_ts = out, now
-            return out
+            stale = time.time() - self.at >= CACHE_S
+            if stale:
+                self.at = time.time()       # also rate-limits retries when the feed is down
+                threading.Thread(target=self._fetch, daemon=True).start()
+        if stale and not self.feed_ts:
+            self.first.wait(3.0)
+        return self.by_route
+
+    def _fetch(self) -> None:
+        try:
+            req = urllib.request.Request(FEED, headers={"x-api-key": self.key})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                ts, buses = parse(r.read())
+        except Exception:
+            return                           # keep the last good copy for a while
+        now = ts or int(time.time())
+        out: dict[str, list[dict]] = {}
+        for x in buses:
+            rid = self.route_map.get(x["route"])
+            if rid and now - x["ts"] <= MAX_AGE_S:
+                x["age"] = max(0, now - x["ts"])
+                out.setdefault(rid, []).append(x)
+        self.by_route, self.feed_ts = out, now
+        self.first.set()

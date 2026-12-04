@@ -1521,3 +1521,34 @@ input.cs-range::-moz-range-progress { background: transparent; }
   .froutes th:nth-child(9), .froutes td:nth-child(9) { display: none; }
 }
 
+
+/* (i) tips: the long note sits in a bubble beside its value */
+.tip { position: relative; display: inline-flex; vertical-align: middle; margin-left: 4px; }
+.tip-btn { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.tip-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.tip-btn:hover, .tip.open .tip-btn { color: var(--brand); }
+.tip-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.tip-box { position: absolute; z-index: 30; right: -6px; bottom: calc(100% + 8px); width: max-content; max-width: min(280px, 76vw); padding: 10px 12px;
+  border-radius: 10px; background: var(--ink); color: var(--surface); font-size: 13px; line-height: 18px; font-weight: 400; text-align: left; white-space: normal;
+  box-shadow: 0 6px 20px rgb(0 0 0 / .18); opacity: 0; visibility: hidden; transform: translateY(4px); transition: opacity .15s, transform .15s, visibility .15s; pointer-events: none; }
+.tip-box::after { content: ""; position: absolute; right: 14px; top: 100%; border: 6px solid transparent; border-top-color: var(--ink); }
+.tip.open .tip-box { opacity: 1; visibility: visible; transform: none; pointer-events: auto; }
+@media (hover: hover) { .tip:hover .tip-box { opacity: 1; visibility: visible; transform: none; } }
+.notice-more { display: block; }
+.notice-more summary { display: flex; align-items: center; gap: var(--md); cursor: pointer; list-style: none; }
+.notice-more summary::-webkit-details-marker { display: none; }
+.notice-more summary b { display: inline; }
+.notice-more[open] summary { margin-bottom: var(--sm); }
+.notice-more p { margin: 0 0 0 32px; }
+@media (prefers-reduced-motion: reduce) { .tip-box { transition: none; } }
+
+/* outside Delhi: one calm card, once a visit */
+.away { margin: auto; inset: 0; position: fixed; height: fit-content; width: min(380px, calc(100vw - 32px)); padding: var(--xl); border: 0; border-radius: 20px; background: var(--surface); color: var(--ink); text-align: center; }
+.away::backdrop { background: rgb(0 0 0 / .45); }
+.away-icon { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); }
+.away-icon svg, .away-list svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.away h2 { margin: var(--md) 0 var(--sm); }
+.away-list { list-style: none; margin: var(--lg) 0; padding: 0; display: grid; gap: var(--sm); text-align: left; }
+.away-list li { display: flex; align-items: center; gap: var(--md); padding: var(--md); border-radius: 12px; background: var(--paper); font-size: 14px; }
+.away-list svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--brand); }
+.away-acts { display: grid; gap: var(--xs, 4px); justify-items: center; }

@@ -106,6 +106,15 @@ const loading = `<div class="state" role="status"><span class="spinner dark"></s
 const errorBox = (msg) => /^Unknown (route|stop)/.test(msg)
   ? `<div class="state">${IC.search.replace("<svg", '<svg style="stroke:var(--muted)"')}<b class="t-strong">We don't know that ${msg.includes("stop") ? "stop" : "route"}</b><p>The link may be old, or the ${msg.includes("stop") ? "stop's name" : "route number"} may have changed.</p><a class="btn secondary" href="${msg.includes("stop") ? "#/stops" : "#/routes"}">${msg.includes("stop") ? "Find a stop" : "Find a route"}</a></div>`
   : `<div class="state"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></svg><b class="t-strong">That didn't load</b><p>${esc(msg)}</p><button class="btn secondary" onclick="render()">Try again</button></div>`;
+// tip: a small (i) beside a value; tap or hover shows the longer note in a bubble, a tap anywhere else hides it
+const tip = (text) => `<span class="tip"><button type="button" class="tip-btn" aria-label="More about this" aria-expanded="false">${IC.info}</button><span class="tip-box" role="tooltip">${text}</span></span>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.(".tip-btn");
+  $$(".tip.open").forEach((t) => { if (!b || t !== b.parentElement) { t.classList.remove("open"); t.firstElementChild.setAttribute("aria-expanded", "false"); } });
+  if (b) { const on = b.parentElement.classList.toggle("open"); b.setAttribute("aria-expanded", String(on)); e.preventDefault(); e.stopPropagation(); }
+});
+// a notice that shows only its title, with an (i); tapping it opens the text
+const noticeMore = (kind, title, text) => `<details class="notice ${kind} notice-more"><summary>${IC.info}<b>${title}</b></summary><p>${text}</p></details>`;
 const notice = (kind, title, text, icon = IC.info) => `<div class="notice ${kind}" role="status">${icon}<div>${title ? `<b>${title}</b>` : ""}<p>${text}</p></div></div>`;
 const backBtn = (href) => `<a class="back" href="${href}" aria-label="Back" onclick="if(history.length>1){history.back();return false}">${IC.back}</a>`;
 const field = (id, label, placeholder, icon, key = "search") => `<label class="field"><span class="t-small-strong">${label}</span>
@@ -300,10 +309,42 @@ async function searchPlaces(q, signal) {
     return name && la && !/^duplicate of/i.test(name) ? { kind: "place", key: placeKey(la, lo, name), name, sub: sub || "Place" } : null;
   }).filter((x) => x && !seen.has(x.name + x.sub) && seen.add(x.name + x.sub));
 }
+// Delhi and the edges the buses and metro reach (Gurugram, Noida, Ghaziabad)
+const inDelhi = (c) => c.latitude > 28.35 && c.latitude < 28.95 && c.longitude > 76.8 && c.longitude < 77.5;
+/* Once a visit, when the rider's location is outside Delhi: say what the app covers and offer to pick a start. */
+function awayCard() {
+  if (sessionStorage.getItem("away-shown") || $("#away")) return;
+  sessionStorage.setItem("away-shown", "1");
+  const d = document.createElement("dialog");
+  d.id = "away"; d.className = "away card"; d.setAttribute("aria-labelledby", "away-title");
+  d.innerHTML = `<span class="away-icon">${IC.pin}</span>
+    <h2 class="t-heading" id="away-title">Planning a trip in Delhi?</h2>
+    <p class="t-small muted">You seem to be outside Delhi right now. Tell us where your trip starts and we'll make the route easy.</p>
+    <ul class="away-list">
+      <li>${IC.bus}<span>DTC buses, with how full they get</span></li>
+      <li>${IC.metro}<span>Every metro line and station</span></li>
+    </ul>
+    <div class="away-acts"><button type="button" class="btn primary" data-go>Choose where to start</button><button type="button" class="btn quiet" data-no>Not now</button></div>`;
+  document.body.appendChild(d);
+  const shut = () => { d.close(); d.remove(); };
+  d.querySelector("[data-no]").onclick = shut;
+  d.addEventListener("cancel", (e) => { e.preventDefault(); shut(); });
+  d.addEventListener("click", (e) => { if (e.target === d) shut(); });   // a tap outside the card
+  d.querySelector("[data-go]").onclick = () => {
+    shut();
+    const go = () => $("#p-from")?.focus();
+    if (/^#\/plan/.test(location.hash)) go(); else { location.hash = "#/plan"; setTimeout(go, 300); }
+  };
+  d.showModal();
+}
 function myLocation() {
   return new Promise((ok, no) => {
     if (!navigator.geolocation) return no(new Error("This browser can't share its location. Type a place or stop instead."));
-    navigator.geolocation.getCurrentPosition((pos) => ok(pos.coords),
+    navigator.geolocation.getCurrentPosition((pos) => {
+      if (inDelhi(pos.coords)) return ok(pos.coords);
+      awayCard();
+      no(new Error("You're outside Delhi. Type a place or stop in Delhi instead."));
+    },
       (e) => no(new Error(e.code === 1 ? "Location is blocked for this site. Type a place or stop instead." : "Couldn't find your location. Type a place or stop instead.")),
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
   });
@@ -1643,18 +1684,26 @@ function showTripOnMap(o, i) {
   $$("#results .opt").forEach((el, j) => el.classList.toggle("on-map", j === i));
 }
 
-async function runPlan(from, to) {
+// again: a quiet second look for ETA answers that were still on their way (no spinner; an open card stays open)
+async function runPlan(from, to, again = 0) {
   const res = $("#results");
-  tripShown = -1; placePlanMap(-1);            // take the map out of the old cards before replacing them
-  res.innerHTML = loading;
-  const gos = $$("#plan-form [data-go]");
-  gos.forEach((b) => { b.disabled = true; b.innerHTML = `<span class="spinner"></span><span>${planMode === "metro" ? "Finding metro" : "Finding buses"}</span>`; });
+  const gos = again ? [] : $$("#plan-form [data-go]");
+  if (!again) {
+    tripShown = -1; placePlanMap(-1);            // take the map out of the old cards before replacing them
+    res.innerHTML = loading;
+    gos.forEach((b) => { b.disabled = true; b.innerHTML = `<span class="spinner"></span><span>${planMode === "metro" ? "Finding metro" : "Finding buses"}</span>`; });
+  }
+  const same = () => planFT?.[0] === from && planFT?.[1] === to && $("#results") === res && res.isConnected;
   try {
     const start = new URLSearchParams(location.hash.split("?")[1] || "").get("start");
     const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}&mode=${planMode}${start && isPlace(from) && planMode === "bus" ? `&start=${enc(start)}` : ""}${FEED && planMode === "metro" ? `&feeder=${previewNow() || "any"}` : ""}`);
+    if (again && !same()) return;                // the rider has moved on
+    const open = again ? $$(".opt", res).findIndex((c) => c.classList.contains("open")) : -1;
     renderPlan(p, from, to);
     wireStarts(p);
-  } catch (e) { res.innerHTML = errorBox(e.message); }
+    if (open >= 0) $$(".opt .opt-toggle", res)[open]?.click();
+    if (p.eta_pending && again < 2) setTimeout(() => same() && runPlan(from, to, again + 1), again ? 8000 : 4000);
+  } catch (e) { if (!again) res.innerHTML = errorBox(e.message); }
   gos.forEach((b) => { b.disabled = false; b.innerHTML = `${IC[planMode]}<span>${GO_LABEL[planMode]}</span>`; });
 }
 
@@ -1725,8 +1774,8 @@ function lateNote(o, busToo) {
 }
 /* Live traffic (Google), when the trip leaves now: how the roads compare with the usual for this hour. */
 const trafficLine = (o) => o.traffic_pct == null ? ""
-  : `<small class="kv-sub traffic-sub">${Math.abs(o.traffic_pct) < 5 ? "Live traffic from Google: about usual for this hour"
-    : `Live traffic from Google: ${Math.abs(o.traffic_pct)}% ${o.traffic_pct > 0 ? "slower" : "faster"} than usual, included`}</small>`;
+  : Math.abs(o.traffic_pct) < 5 ? `<small class="kv-sub traffic-sub">Traffic as usual${tip("Live traffic from Google: about usual for this hour")}</small>`
+    : `<small class="kv-sub traffic-sub">Traffic ${Math.abs(o.traffic_pct)}% ${o.traffic_pct > 0 ? "slower" : "faster"}${tip(`Live traffic from Google: ${Math.abs(o.traffic_pct)}% ${o.traffic_pct > 0 ? "slower" : "faster"} than usual, included`)}</small>`;
 const legRide = (l) => (toMin(l.arrive) - toMin(l.depart) + 1440) % 1440;
 const rideMin = (o) => o.legs.reduce((t, l) => t + legRide(l), 0);
 const rideWord = (o) => o.legs.every((l) => l.mode === "metro") ? "on the train" : o.legs.some((l) => l.mode === "metro") ? "riding" : "on the bus";
@@ -1859,9 +1908,9 @@ function renderPlan(p, from, to) {
       ${o.legs[0].route.feeder ? "" : takeMe(o.legs[0].shape?.stops?.[0], o.legs[0].mode === "metro", p.origin_point, "btn secondary take-me-row")}
       ${lateNote(o, p.counts?.bus > 0)}
       <div class="kv"><span>How often it comes</span><b>${often(o.legs[0]).replace(/^a /, "A ").replace(/^few/, "Few").replace(/^timetable/, "Timetable").replace(/^trains/, "Trains")}</b></div>
-      <div class="kv"><span>You reach ${esc(o.end_gap_km ? o.legs[o.legs.length - 1].alight : p.destination)}</span><b class="tnum">about ${clock(toMin(o.arrive))}<small class="kv-sub">${o.legs.every(isM) ? "metro times from the DMRC timetable"
+      <div class="kv"><span>You reach ${esc(o.end_gap_km ? o.legs[o.legs.length - 1].alight : p.destination)}</span><b class="tnum">about ${clock(toMin(o.arrive))}${tip(`${o.legs.every(isM) ? "metro times from the DMRC timetable"
         : o.time_source === "feeder" ? "feeder ride from the plan's timetable, metro from the DMRC timetable"
-        : (o.time_source === "eta" ? "bus ride time from Transport Stack ETA" : o.time_source === "eta+gps" ? "bus ride times from Transport Stack ETA, one part from bus GPS" : "Transport Stack ETA didn't answer; bus ride time from bus GPS").replace(/^bus ride/, anyM ? "bus ride" : "ride").replace("; bus ride", anyM ? "; bus ride" : "; ride") + (anyM ? ", metro from the DMRC timetable" : "")}</small>${trafficLine(o)}</b></div>
+        : (o.time_source === "eta" ? "bus ride time from Transport Stack ETA" : o.time_source === "eta+gps" ? "bus ride times from Transport Stack ETA, one part from bus GPS" : "Transport Stack ETA didn't answer; bus ride time from bus GPS").replace(/^bus ride/, anyM ? "bus ride" : "ride").replace("; bus ride", anyM ? "; bus ride" : "; ride") + (anyM ? ", metro from the DMRC timetable" : "")}`)}${trafficLine(o)}</b></div>
       ${o.fare != null ? `<div class="kv"><span>Fare per person${anyM ? "" : ", e-ticket"}${o.legs.length > 1 && o.legs.filter((l) => l.fare != null).length > 1 ? `<br><small class="t-caption">${anyM ? "bus e-ticket and metro ticket" : "one ticket per bus"}: ${o.legs.filter((l) => l.fare != null).map((l) => rupees(l.fare)).join(" + ")}</small>` : ""}${o.legs.some((l) => !isM(l)) ? `<br><small class="t-caption">${anyM ? "Buses free for women with a Pink pass" : "Free for women with a Pink pass"}</small>` : ""}</span><b class="tnum">${rupees(o.fare)}</b></div>` : ""}
       ${o.km != null ? `<div class="kv"><span>${anyM ? "Distance" : "Distance by bus"}</span><b class="tnum">${o.km} km</b></div>` : ""}
       <div class="kv"><span>Crowding</span>${pill(o.level)}</div>
@@ -1882,8 +1931,8 @@ function renderPlan(p, from, to) {
     <div class="section-title" style="margin-top:0!important"><h2 class="t-heading">${planMode === "metro" ? `${plural(p.options.length, "metro trip")} to` : `${plural(p.options.length, "way")} to`} ${esc(p.destination)}</h2><span class="t-small muted">${DAYS[p.day]}, ${clock(toMin(p.depart))}</span></div>
     ${p.only_low_data && planMode === "bus" ? notice("warn", "Few tickets on these routes", "Every bus between these stops has thin or unclear ticket data for October, so these times and crowding levels are rough.", IC.alert) : ""}
     <div>${cards}</div>
-    ${p.hidden_low_data && planMode === "bus" ? `<p class="t-small muted" style="margin-top:12px">${p.hidden_low_data === 1 ? "1 more route also runs between these stops. It's hidden because its October ticket data is too thin to trust its times." : `${p.hidden_low_data} more routes also run between these stops. They're hidden because their October ticket data is too thin to trust their times.`}</p>` : ""}${curve}
-    ${notice("info", "How these times are worked out", "Ride times come from the Transport Stack ETA Calculator for each bus. If it doesn't answer for a bus in time, that ride is timed from how long buses really took on each stretch, from bus GPS in October 2026. When the live feed shows the next bus, the wait is that bus's real arrival; otherwise it's the average wait from the DTC timetable. Stops a short walk apart count as one place, with the walk added. Crowding comes from October 2026 e-tickets. Fares are what October e-tickets cost for the same ride: the DTC fare less the 10% e-ticket discount." + (planMode === "metro" ? " Metro times and waits come from the DMRC timetable, with 3 minutes to get in to the platform and 2 to get out; metro crowding from DMRC's hourly entries and exits at every station, Sep 2024 to Feb 2025; metro fares are DMRC's fares by distance." : ""), IC.info)}</div>`;
+    ${p.hidden_low_data && planMode === "bus" ? `<p class="t-small muted" style="margin-top:12px">${p.hidden_low_data === 1 ? "1 more route is hidden" : `${p.hidden_low_data} more routes are hidden`}${tip(p.hidden_low_data === 1 ? "1 more route also runs between these stops. It's hidden because its October ticket data is too thin to trust its times." : `${p.hidden_low_data} more routes also run between these stops. They're hidden because their October ticket data is too thin to trust their times.`)}</p>` : ""}${curve}
+    ${noticeMore("info", "How these times are worked out", "Ride times come from the Transport Stack ETA Calculator for each bus. If it doesn't answer for a bus in time, that ride is timed from how long buses really took on each stretch, from bus GPS in October 2026. When the live feed shows the next bus, the wait is that bus's real arrival; otherwise it's the average wait from the DTC timetable. Stops a short walk apart count as one place, with the walk added. Crowding comes from October 2026 e-tickets. Fares are what October e-tickets cost for the same ride: the DTC fare less the 10% e-ticket discount." + (planMode === "metro" ? " Metro times and waits come from the DMRC timetable, with 3 minutes to get in to the platform and 2 to get out; metro crowding from DMRC's hourly entries and exits at every station, Sep 2024 to Feb 2025; metro fares are DMRC's fares by distance." : ""))}</div>`;
   $$(".opt + .opt", res).forEach((el) => (el.style.marginTop = "12px"));
   wirePlanSwitch(from, to); wireAsk();
   const read = $(".bars-read", res);

@@ -659,11 +659,13 @@ def stops_map():
 # per leg (in parallel, cached for 15 minutes); a leg it doesn't answer for in time, or answers
 # with another route, keeps the time from bus GPS. Its answer is kept as a ratio to our time for
 # that leg, so the same leg at a nearby departure time scales the same way.
-ETA_POOL = ThreadPoolExecutor(max_workers=12)
-ETA_BUDGET_S = 7.0
+ETA_POOL = ThreadPoolExecutor(max_workers=32)
+ETA_ASKING: dict = {}      # legs already being asked: a repeat look waits on the same call instead of queueing another
+TRAFFIC_POOL = ThreadPoolExecutor(max_workers=8)      # its own workers: slow ETA calls must not queue the traffic ones
+ETA_BUDGET_S = 2.5        # a plan doesn't wait longer; answers still coming are cached and the app asks again
 
 
-def eta_ratios(jobs: dict, d: int) -> dict:
+def eta_ratios(jobs: dict, d: int, pending: list | None = None) -> dict:
     """jobs: {key: (rid, i, j, minute the bus leaves)}. Returns {key: ETA minutes / our minutes}
     for the legs the ETA Calculator answered in time on the same route."""
     if not ETA.on or not jobs:
@@ -672,20 +674,29 @@ def eta_ratios(jobs: dict, d: int) -> dict:
     for key, (rid, i, j, m) in jobs.items():
         pa, pb = TRAVEL.point(rid, i), TRAVEL.point(rid, j)
         if pa and pb:
-            futs[ETA_POOL.submit(ETA.leg, rid, pa, pb, int(m))] = (key, rid, i, j, m)
-    done, _ = _wait(futs, timeout=ETA_BUDGET_S)
+            ak = (rid, i, j, int(m) // 5)
+            f = ETA_ASKING.get(ak)
+            if f is None or f.done():
+                f = ETA_ASKING[ak] = ETA_POOL.submit(ETA.leg, rid, pa, pb, int(m))
+            futs.setdefault(f, []).append((key, rid, i, j, m))
+    if len(ETA_ASKING) > 4000:
+        for k in [k for k, f in ETA_ASKING.items() if f.done()]:
+            ETA_ASKING.pop(k, None)
+    done, late = _wait(futs, timeout=ETA_BUDGET_S)
+    if pending is not None:
+        pending.append(len(late))
     out = {}
     for f in done:
-        key, rid, i, j, m = futs[f]
         r = f.result()
-        if r and r.get("minutes"):
-            ours = ride(rid, i, j, m, d)["minutes"]
-            if ours > 0.5:
-                out[key] = min(3.0, max(0.33, float(r["minutes"]) / ours))
+        for key, rid, i, j, m in futs[f]:
+            if r and r.get("minutes"):
+                ours = ride(rid, i, j, m, d)["minutes"]
+                if ours > 0.5:
+                    out[key] = min(3.0, max(0.33, float(r["minutes"]) / ours))
     return out
 
 
-TRAFFIC_BUDGET_S = 3.0
+TRAFFIC_BUDGET_S = 3.5
 
 
 def traffic_start(jobs: dict) -> dict:
@@ -698,7 +709,7 @@ def traffic_start(jobs: dict) -> dict:
         idx = sorted({i, i + (j - i) // 4, i + (j - i) // 2, i + 3 * (j - i) // 4, j})
         pts = [p for p in (TRAVEL.point(rid, x) for x in idx) if p]
         if len(pts) >= 2:
-            futs[ETA_POOL.submit(TRAFFIC.factor, pts)] = key
+            futs[TRAFFIC_POOL.submit(TRAFFIC.factor, pts)] = key
     return futs
 
 
@@ -706,7 +717,7 @@ def traffic_collect(futs: dict) -> dict:
     """{key: live over usual} for the legs Google answered in time."""
     if not futs:
         return {}
-    done, _ = _wait(futs, timeout=TRAFFIC_BUDGET_S)
+    done, _ = _wait(futs, timeout=TRAFFIC_BUDGET_S - ETA_BUDGET_S)   # started alongside the ETA calls, so most of its time is gone
     return {futs[f]: f.result() for f in done if f.result()}
 
 
@@ -1014,7 +1025,8 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     # both lists are timed and returned together, so the app can slide between bus and metro without asking again
     jobs = leg_jobs(opts + mixed)
     tfuts = traffic_start(jobs) if is_now(minute, d) else {}     # live traffic: only for trips leaving now
-    ratios = eta_ratios(jobs, d)
+    late = []
+    ratios = eta_ratios(jobs, d, late)
     # Leaving now: the ETA Calculator's ride time, scaled by how much slower or faster Google says the road
     # is than usual for this hour. (Legs the ETA Calculator didn't answer keep their GPS time as it is.)
     traffic = {k: f for k, f in traffic_collect(tfuts).items() if k in ratios}
@@ -1098,6 +1110,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
         o.pop("score", None)
     by_mode = dict(bus=opts, metro=mixed)
     return dict(origin=place_name(a), destination=place_name(b), depart=fmt(minute), day=day,
+                eta_pending=sum(late),               # ETA answers still on their way: the app asks again shortly
                 origin_point=[a[1], a[2]] if is_place(a) else None,
                 destination_point=[b[1], b[2]] if is_place(b) else None,
                 origin_at=list(coords(a) or []) or None, destination_at=list(coords(b) or []) or None,
