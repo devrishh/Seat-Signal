@@ -1423,8 +1423,8 @@ input.cs-range::-moz-range-progress { background: transparent; }
    features as a list; right: the map, as tall as the left column. Below, the crowd card beside the two lists. */
 @media (min-width: 900px) {
   .home { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); column-gap: var(--xxl); align-items: start;
-    grid-template-rows: repeat(5, auto) 1fr repeat(3, auto);      /* a short left column: the spare height goes to the empty row */
-    grid-template-areas: "hello map" "head map" "mode map" "trips map" "tiles map" ". map" "live busy" "feed calm" "foot foot"; }
+    grid-template-rows: repeat(6, auto) 1fr repeat(3, auto);      /* a short left column: the spare height goes to the empty row */
+    grid-template-areas: "hello map" "wx map" "head map" "mode map" "trips map" "tiles map" ". map" "live busy" "feed calm" "foot foot"; }
   .hs, .hs-body { display: contents; }
   .home > .home-map-el { grid-area: map; position: relative; inset: auto; align-self: stretch; min-height: 560px; margin-top: var(--sm); border-radius: 20px; overflow: hidden; isolation: isolate;
     box-shadow: 0 14px 40px rgba(16, 24, 40, .12), 0 0 0 1px var(--line); }
@@ -1436,6 +1436,7 @@ input.cs-range::-moz-range-progress { background: transparent; }
   .hs-speak { width: 48px; height: 48px; }
   .hs-body > .hello { grid-area: hello; margin: var(--sm) 0 var(--md); font-size: 18px; line-height: 27px; color: var(--ink); max-width: 40ch; }
   .hs-body > .mode-slide { grid-area: mode; margin-bottom: var(--lg); }
+  .hs-body > .wx { grid-area: wx; margin: calc(-1 * var(--sm)) 0 var(--md); }      /* the weather, just under the greeting */
   .hs-trips { grid-area: trips; }
   .hs-tiles { grid-area: tiles; display: flex; flex-direction: column; gap: 0; margin-top: var(--lg); padding: 4px 0; border-radius: 16px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
   .hs-tile { flex-direction: row; align-items: center; gap: 14px; padding: 8px 14px 8px 8px; border-radius: 12px; }
@@ -1552,3 +1553,32 @@ input.cs-range::-moz-range-progress { background: transparent; }
 .away-list li { display: flex; align-items: center; gap: var(--md); padding: var(--md); border-radius: 12px; background: var(--paper); font-size: 14px; }
 .away-list svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--brand); }
 .away-acts { display: grid; gap: var(--xs, 4px); justify-items: center; }
+
+/* getting to and from the stop: the line says how, "Change" opens the choice under it */
+.xfer.reach span { flex: 1; }
+.reach-change { flex-shrink: 0; background: none; border: 0; padding: 4px 0 4px 8px; color: var(--brand); cursor: pointer; }
+.reach-pick { display: grid; gap: var(--sm); margin-top: var(--sm); padding: var(--md); border-radius: var(--r-control); background: var(--paper); }
+.reach-pick .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.reach-pick .seg button { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font-size: 14px; cursor: pointer; }
+.reach-pick .seg button.on { background: var(--brand-fill); border-color: var(--brand-fill); color: var(--on-brand); }
+
+/* weather under the greeting; the stop photo in an open trip */
+.wx { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: var(--xs); }
+.wx svg, .wx-note svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; flex-shrink: 0; }
+.wx-note { margin-bottom: var(--md); }
+.stop-photo { min-height: 1px; }
+.stop-photo.on { margin-top: var(--md); border-radius: var(--r-control); overflow: hidden; background: var(--paper); aspect-ratio: 640 / 260; }
+.stop-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.stop-photo.on { position: relative; }
+.sp-date { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; color: #fff; background: rgba(20, 24, 30, .68); }
+
+/* live buses: red, seen from above, turned the way they're going; a soft pulse while moving */
+.live-bus { width: 34px; height: 34px; margin: -17px 0 0 -17px; position: relative; }
+.live-bus.glide { transition: transform 1.2s linear; }
+.lb-rot { position: absolute; inset: 0; display: grid; place-items: center; transition: transform .8s ease; }
+.lb-rot svg { width: 14px; height: 31px; filter: drop-shadow(1.5px 3px 2px rgba(20, 10, 10, .38)); }
+.live-bus.moving::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: rgba(229, 57, 53, .28); animation: lb-pulse 2s ease-out infinite; }
+@keyframes lb-pulse { from { transform: scale(.5); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+.lb-no { display: none; position: absolute; top: 31px; left: 50%; transform: translateX(-50%); padding: 0 5px; border-radius: 6px; font: 700 10px/16px 'Hanken Grotesk', sans-serif; white-space: nowrap; color: #fff; background: #B71C1C; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+.lb-near .lb-no { display: block; }
+@media (prefers-reduced-motion: reduce) { .live-bus.moving::before { animation: none; opacity: .5; } .live-bus.glide, .lb-rot { transition: none; } }

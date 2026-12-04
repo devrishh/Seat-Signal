@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import contextvars
 import pickle
 import re
 from concurrent.futures import ThreadPoolExecutor, wait as _wait
@@ -193,7 +194,7 @@ def live_buses_on(rid: str):
         at, behind = place_bus(rid, b)
         if at is not None:
             out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), plate=b["plate"], age=b["age"], at=at,
-                            behind=behind))
+                            behind=behind, heading=b.get("heading"), moving=(b.get("speed") or 0) >= 1))
     return out
 
 
@@ -219,6 +220,29 @@ def walk(a: str, b: str):
         raise HTTPException(404, "No walking route found")
     m, pts = r
     return {"metres": round(m), "minutes": max(1, round(m / 75)), "line": [[round(p, 5), round(q, 5)] for p, q in pts], "source": "osm"}
+
+
+@app.get("/api/live/near")
+def live_near(lat: float, lon: float, km: float = 2.0):
+    """Buses on the road now (live feed) within km of a point, nearest first. The point is used for this answer only."""
+    if not LIVE.on:
+        return dict(on=False, buses=[])
+    km = min(max(km, 0.3), 4.0)
+    near = []
+    for rid, bs in LIVE.buses().items():
+        for b in bs:
+            d = _hav_km(lat, lon, b["lat"], b["lon"])
+            if d <= km:
+                near.append((d, rid, b))
+    near.sort(key=lambda x: x[0])
+    out = []
+    for _, rid, b in near[:80]:
+        lab = route_label(rid)
+        out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), rid=rid, number=lab["number"],
+                        towards=lab["towards"], plate=b["plate"], heading=b.get("heading"),
+                        age=max(0, round(datetime.now(timezone.utc).timestamp()) - b["ts"]) if b.get("ts") else b["age"],     # counts on between feed reads
+                        moving=(b.get("speed") or 0) >= 1))
+    return dict(on=True, buses=out)
 
 
 @app.get("/api/live_debug/{rid}", include_in_schema=False)
@@ -461,12 +485,143 @@ def walk_km(a, b):
     return None if pa is None or pb is None else float(_hav_km(*pa, *pb))
 
 
+# Getting to the first stop and from the last one. The rider can say how (walk, cycle, auto, car);
+# left to the app, a walk longer than AUTO_AFTER_MIN is timed as an auto ride instead.
+REACH = contextvars.ContextVar("reach", default=("walk", 0, 540))   # (how or None for "app picks", day, minute)
+REACH_HOW = ("walk", "cycle", "auto", "bike", "car")
+RIDES = ("auto", "bike", "car")          # on the road: timed by Google Routes when it answers
+AUTO_AFTER_MIN = 15
+ROAD_DETOUR = 1.35        # road distance over the straight line, a little more than on foot (one-way streets)
+REACH_START = dict(cycle=1, auto=3, bike=2, car=2)    # unlocking, finding an auto, a bike taxi arriving, pulling up
+
+
+def reach(km: float, at: tuple | None = None) -> dict:
+    """How long a first or last stretch of km (straight line) takes: {minutes, how, fare}.
+    Road speed is what buses managed in that part of the city at that half hour (October GPS, stops
+    included), 1.6 times that for a car or auto that doesn't stop at bus stops; a cycle is 12 km/h."""
+    walk = max(1, round(km * WALK_MIN_PER_KM))
+    how, d, minute = REACH.get()
+    how = how or ("auto" if walk > AUTO_AFTER_MIN else "walk")
+    if how == "walk":
+        return dict(minutes=walk, how="walk", fare=None)
+    road = km * ROAD_DETOUR
+    # shortcut: car speed is bus GPS speed x 1.6, kept to 12-35 km/h; car or auto GPS data would replace the guess
+    car = min(35.0, max(12.0, 1.6 * TRAVEL.speed(d, *(at or (-1, -1)), minute)))
+    kmh = 12.0 if how == "cycle" else min(40.0, car * 1.25) if how == "bike" else car    # a bike slips through traffic
+    fare = round(30 + max(0.0, road - 1.5) * 11, -1) if how == "auto" else None    # Delhi auto meter: Rs 30, then Rs 11/km
+    return dict(minutes=min(walk, REACH_START[how] + max(1, round(road / kmh * 60))), how=how, fare=fare)
+
+
+def _pt(key) -> tuple | None:
+    """Where a bus stop or metro station is."""
+    if key in TRAVEL.pts:
+        return tuple(TRAVEL.pts[key])
+    sid = int(key[1:]) if isinstance(key, str) and key[:1] == "m" and key[1:].isdigit() else key   # "m124": station 124
+    st = METRO.stations.get(sid) if METRO.on else None
+    return (st["lat"], st["lon"]) if st else None
+
+
+def _reach_pairs(trips: list[dict], a, b):
+    """(trip, "start"|"end", (from, to)) for each auto or car stretch to or from a stop."""
+    for o in trips:
+        for end, place in (("start", a), ("end", b)):
+            m = o.get(f"walk_{end}_m")
+            how = reach(m / 1000, coords(place))["how"] if m and is_place(place) else None
+            if how not in RIDES:
+                continue
+            stop = _pt(o["legs"][0]["board_key"] if end == "start" else o["legs"][-1]["alight_key"])
+            if stop:
+                pts = (coords(place), stop) if end == "start" else (stop, coords(place))
+                yield o, end, (pts, "TWO_WHEELER" if how == "bike" else "DRIVE")
+
+
+def reach_live_start(trips: list[dict], a, b, minute: int, d: int) -> dict:
+    """Ask Google Routes (traffic-aware) for the auto or car stretches of these trips, all at once, while the ETA
+    calls run. Returns {(from, to): future}."""
+    if not TRAFFIC.on:
+        return {}
+    when = None
+    if not is_now(minute, d):                       # a later trip: traffic for that time (Routes needs a future time)
+        now = datetime.now(IST)
+        t = now.replace(hour=int(minute) // 60 % 24, minute=int(minute) % 60, second=0, microsecond=0)
+        when = (t if t > now else t + timedelta(days=1)).astimezone(timezone.utc)
+    asked = {}
+    for _, _, pair in _reach_pairs(trips, a, b):
+        if pair not in asked:
+            asked[pair] = TRAFFIC_POOL.submit(TRAFFIC.drive_min, *pair[0], when, pair[1])
+    return asked
+
+
+def reach_live_apply(trips: list[dict], a, b, asked: dict, wait_s: float = 1.0) -> None:
+    """Put Google's road times on the final trips (o["reach_start"/"reach_end"] must be set already).
+    Slower than walking (a jam): walk instead. At the start, the first bus is re-timed: a longer ride eats into
+    the wait, and past it the trip takes the next bus (the rest of the trip moves with it)."""
+    if not asked:
+        return
+    _wait(set(asked.values()), timeout=wait_s)
+    for o, end, pair in list(_reach_pairs(trips, a, b)):
+        f, r = asked.get(pair), o.get(f"reach_{end}")
+        if not r or not f or not f.done() or not f.result():
+            continue
+        on_foot = max(1, round(o[f"walk_{end}_m"] / 1000 * WALK_MIN_PER_KM))
+        ride = REACH_START[r["how"]] + max(1, round(f.result()))
+        new = dict(minutes=on_foot, how="walk", fare=None, jam=True) if ride >= on_foot else dict(r, minutes=ride, source="google")
+        delta = new["minutes"] - r["minutes"]
+        o[f"reach_{end}"] = new
+        o[f"walk_{end}"] += delta
+        if end == "end":
+            o["minutes"] += delta
+            o["arrive"] = fmt(m2s(o["arrive"]) + delta)
+            continue
+        l0 = o["legs"][0]
+        w = l0.get("wait") or 0
+        shift = 0
+        if delta > w:                                  # this bus is gone by the time you reach the stop: the next one
+            ev = l0.get("every") or 10
+            shift = -(-(delta - w) // ev) * ev
+        l0["wait"] = w - delta + shift                 # a quicker ride just waits longer for the same bus
+        o["wait"] = (o.get("wait") or 0) + l0["wait"] - w
+        if shift:
+            for l in o["legs"]:
+                l["depart"], l["arrive"] = fmt(m2s(l["depart"]) + shift), fmt(m2s(l["arrive"]) + shift)
+            o["arrive"] = fmt(m2s(o["arrive"]) + shift)
+            o["minutes"] += shift
+
+
+def _self_check_retime():
+    """A longer drive to the stop eats the wait; past it, the next bus."""
+    o = dict(wait=3, minutes=22, arrive="09:20", walk_start=5, walk_start_m=1000,
+             legs=[dict(wait=3, every=5, depart="09:06", arrive="09:18")], reach_start=dict(minutes=5, how="car", fare=None))
+    from concurrent.futures import Future
+
+    def F(v):                                          # a finished request
+        f = Future()
+        f.set_result(v)
+        return f
+    global _reach_pairs
+    real, _reach_pairs = _reach_pairs, lambda trips, a, b: [(o, "start", "k")]
+    try:
+        reach_live_apply([o], None, None, {"k": F(5.0)}, 0)          # 2 + 5 = 7 min: 2 more, the wait goes 3 -> 1
+        assert (o["legs"][0]["wait"], o["minutes"], o["arrive"]) == (1, 22, "09:20"), o
+        o["reach_start"] = dict(minutes=7, how="car", fare=None)
+        reach_live_apply([o], None, None, {"k": F(9.0)}, 0)          # 11 min: 4 more than the 1 min left: next bus (+5)
+        assert (o["legs"][0]["wait"], o["minutes"], o["legs"][0]["depart"]) == (2, 27, "09:11"), o
+    finally:
+        _reach_pairs = real
+
+
+_self_check_retime()
+
+
 def walk_min(a, b) -> int:
-    """Minutes on foot between two stops or places (0 for two names at one spot)."""
+    """Minutes between two stops or places (0 for two names at one spot): on foot, or from or to a
+    place the way the rider gets to the stop (reach)."""
     if a == b:
         return 0
     km = walk_km(a, b)
-    return 0 if km is None or km < 0.03 else max(1, round(km * WALK_MIN_PER_KM))
+    if km is None or km < 0.03:
+        return 0
+    return reach(km, coords(a if is_place(a) else b))["minutes"] if is_place(a) or is_place(b) else max(1, round(km * WALK_MIN_PER_KM))
 
 
 def stops_near(place: tuple) -> list[tuple[str, float]]:
@@ -869,7 +1024,7 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
         return []
     hop = float(_hav_km(*ca, *cb))
     on_foot = hop * WALK_MIN_PER_KM if hop < 3 else float("inf")      # a short hop: walking the whole way
-    walk = lambda km: max(1, round(km * WALK_MIN_PER_KM))
+    walk = lambda km, at=ca: reach(km, at)["minutes"]
     near_a = METRO.near(*ca, walk_km, 3)
     near_b = METRO.near(*cb, walk_km, 3)
     out = []
@@ -930,7 +1085,9 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
         sb, kb = far_b[0]
         t = (metro_from(sa, sb, minute + walk(ka)) or [None])[0] if sa["id"] != sb["id"] else None
         if t:
-            o = _assemble(minute, d, [("metro", t)], (walk(ka) + STATION_IN, int(round(ka * 1000, -1))), (STATION_OUT, 0))
+            # the last stretch has no bus, so it's timed the way the rider gets around (an auto when it's far)
+            o = _assemble(minute, d, [("metro", t)], (walk(ka) + STATION_IN, int(round(ka * 1000, -1))),
+                          (STATION_OUT + walk(kb, cb), int(round(kb * 1000, -1))))
             o["end_gap_km"] = round(kb, 1)
             out.append(o)
     # keep the quickest of each way (same lines, changing at the same stations), and those close to the best
@@ -962,7 +1119,8 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
 @app.get("/api/plan")
 def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="to"),
          time: str | None = None, day: str | None = None, prefer: str = "balanced",
-         start: str | None = None, mode: str = "bus", feeder: str | None = None):
+         start: str | None = None, mode: str = "bus", feeder: str | None = None, reach_by: str | None = Query(None, alias="reach"),
+         me: str | None = None):
     """from/to: a stop key or a place ("@lat,lon~Name"). start: from a place, use this stop.
     feeder: preview only, a planned feeder route the metro trips may start with (data/feeder_plan.json).
     mode: "bus" (buses only, the default) or "metro" (trips that use the metro, with buses to and from it).
@@ -974,6 +1132,13 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
         k = find_stop(start)
         if k in TRAVEL.pts and k in STOP_ROUTES:
             a = a[:4] + (k,)
+    # a stop chosen as the start while the rider is somewhere else (me: their location, rounded): the trip
+    # starts where they are and goes to that stop first, timed the way they'd get there (reach)
+    mm = re.fullmatch(r"(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)", me or "")
+    if mm and not is_place(a) and a in TRAVEL.pts and a in STOP_ROUTES:
+        la, lo = float(mm[1]), float(mm[2])
+        if DELHI_BOX[0] <= la <= DELHI_BOX[1] and DELHI_BOX[2] <= lo <= DELHI_BOX[3] and _hav_km(la, lo, *TRAVEL.pts[a]) > WALK_KM:
+            a = find_place(f"@{la:.4f},{lo:.4f}~Your location", need_stops=False)[:4] + (a,)
     if a == b:
         raise HTTPException(400, "Origin and destination are the same stop")
     day = day or default_day()
@@ -984,6 +1149,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     if is_now(minute, d):                 # "now" arrives as the half hour the app is showing: use the real minute
         _n = datetime.now(IST)
         minute = _n.hour * 60 + _n.minute
+    REACH.set((reach_by if reach_by in REACH_HOW else None, d, minute))
     near = walk_km(a, b)
     if near is not None and near <= 0.4:
         return dict(origin=place_name(a), destination=place_name(b), options=[], day=day,
@@ -1025,6 +1191,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     # both lists are timed and returned together, so the app can slide between bus and metro without asking again
     jobs = leg_jobs(opts + mixed)
     tfuts = traffic_start(jobs) if is_now(minute, d) else {}     # live traffic: only for trips leaving now
+    rjobs = reach_live_start(opts + mixed, a, b, minute, d)     # Google drive times, asked while the ETA calls run
     late = []
     ratios = eta_ratios(jobs, d, late)
     # Leaving now: the ETA Calculator's ride time, scaled by how much slower or faster Google says the road
@@ -1093,6 +1260,10 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
                     crowd=best["crowd"], level=best["level"], transfers=best["transfers"])
 
     compare = dict(bus=summary(best_bus, opts), metro=summary(best_metro, mixed))
+    for o in opts + mixed:                # how each end is covered, for the app to say (same rule as the timing)
+        o["reach_start"] = reach(o["walk_start_m"] / 1000, coords(a)) if o.get("walk_start_m") and is_place(a) else None
+        o["reach_end"] = reach(o["walk_end_m"] / 1000, coords(b)) if o.get("walk_end_m") and is_place(b) else None
+    reach_live_apply(opts + mixed, a, b, rjobs)
     for o in mixed:
         for leg in o["legs"]:
             if leg["mode"] == "bus" and "shape" not in leg:
@@ -1110,7 +1281,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
         o.pop("score", None)
     by_mode = dict(bus=opts, metro=mixed)
     return dict(origin=place_name(a), destination=place_name(b), depart=fmt(minute), day=day,
-                eta_pending=sum(late),               # ETA answers still on their way: the app asks again shortly
+                eta_pending=sum(late), reach=reach_by if reach_by in REACH_HOW else None,               # ETA answers still on their way: the app asks again shortly
                 origin_point=[a[1], a[2]] if is_place(a) else None,
                 destination_point=[b[1], b[2]] if is_place(b) else None,
                 origin_at=list(coords(a) or []) or None, destination_at=list(coords(b) or []) or None,

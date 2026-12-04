@@ -79,9 +79,9 @@ class Traffic:
     def on(self) -> bool:
         return bool(self.key) and time.time() >= self._paused_until
 
-    def _drive(self, pts: list[tuple[float, float]], when: datetime | None) -> float | None:
-        """Seconds to drive through pts (first to last, the rest as pass-through points)."""
-        body = {"origin": _ll(pts[0]), "destination": _ll(pts[-1]), "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE"}
+    def _drive(self, pts: list[tuple[float, float]], when: datetime | None, mode: str = "DRIVE") -> float | None:
+        """Seconds to drive through pts (first to last, the rest as pass-through points). mode: DRIVE or TWO_WHEELER."""
+        body = {"origin": _ll(pts[0]), "destination": _ll(pts[-1]), "travelMode": mode, "routingPreference": "TRAFFIC_AWARE"}
         if len(pts) > 2:
             body["intermediates"] = [dict(_ll(p), via=True) for p in pts[1:-1]]
         if when:
@@ -144,6 +144,17 @@ class Traffic:
                 self._cache.clear()
             self._cache[key] = (now, v)
         return v
+
+    def drive_min(self, a: tuple[float, float], b: tuple[float, float], when: datetime | None = None,
+                  mode: str = "DRIVE") -> float | None:
+        """Minutes to drive (or ride a motorbike: mode TWO_WHEELER) from a to b with traffic: now (when=None)
+        or leaving at `when` (UTC, in the future)."""
+        if not self.on:
+            return None
+        sig = (round(a[0], 4), round(a[1], 4), round(b[0], 4), round(b[1], 4))
+        slot = int(time.time() // LIVE_S) if when is None else when.strftime("%Y%m%d%H") + str(when.minute // 15)
+        s = self._cached((mode, sig, slot), LIVE_S if when is None else USUAL_S, lambda: self._drive([a, b], when, mode))
+        return s / 60 if s else None
 
     def factor(self, pts: list[tuple[float, float]]) -> float | None:
         """Live traffic over usual traffic for the drive through pts, now. None when not known."""

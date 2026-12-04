@@ -6,6 +6,7 @@ The API key comes from the TS_API_KEY environment variable, or ts_key.txt next t
 """
 from __future__ import annotations
 
+import math
 import os
 import struct
 import threading
@@ -61,6 +62,16 @@ def _fields(b: bytes, s: int = 0, e: int | None = None) -> dict[int, list]:
     return out
 
 
+def heading(p: tuple, x: dict) -> float | None:
+    """Degrees clockwise from north, from the last place (lat, lon, heading) to this one; the last heading
+    when the bus has barely moved (stopped, or GPS jitter)."""
+    dy = (x["lat"] - p[0]) * 111_320
+    dx = (x["lon"] - p[1]) * 111_320 * math.cos(math.radians(x["lat"]))
+    if dx * dx + dy * dy < 15 * 15:
+        return p[2]
+    return round(math.degrees(math.atan2(dx, dy)) % 360)
+
+
 def parse(b: bytes) -> tuple[int, list[dict]]:
     """FeedMessage -> (feed timestamp, [{route, lat, lon, ts, plate, start (minutes after midnight)}])."""
     top = _fields(b)
@@ -86,7 +97,8 @@ def parse(b: bytes) -> tuple[int, list[dict]]:
             except ValueError:
                 pass
         buses.append(dict(route=txt(trip[5][0]), lat=float(pos[1][0]), lon=float(pos[2][0]),
-                          ts=int(v[5][0]) if 5 in v else 0, plate=plate, start=start))
+                          ts=int(v[5][0]) if 5 in v else 0, plate=plate, start=start,
+                          speed=float(pos[5][0]) if 5 in pos else None))      # metres a second
     return int(hdr[3][0]) if 3 in hdr else 0, buses
 
 
@@ -97,6 +109,7 @@ class Live:
         self.at, self.by_route, self.feed_ts = 0.0, {}, 0
         self.lock = threading.Lock()
         self.first = threading.Event()      # set once the feed has been read
+        self.last: dict[str, tuple] = {}    # plate -> (lat, lon, heading): the feed has no bearing, so we work it out
 
     @property
     def on(self) -> bool:
@@ -126,10 +139,22 @@ class Live:
             return                           # keep the last good copy for a while
         now = ts or int(time.time())
         out: dict[str, list[dict]] = {}
+        last = {}
         for x in buses:
+            p = self.last.get(x["plate"]) if x["plate"] else None
+            x["heading"] = heading(p, x) if p else None
+            if x["plate"]:
+                last[x["plate"]] = (x["lat"], x["lon"], x["heading"])
             rid = self.route_map.get(x["route"])
             if rid and now - x["ts"] <= MAX_AGE_S:
                 x["age"] = max(0, now - x["ts"])
                 out.setdefault(rid, []).append(x)
-        self.by_route, self.feed_ts = out, now
+        self.by_route, self.feed_ts, self.last = out, now, last
         self.first.set()
+
+
+if __name__ == "__main__":                            # self-check: heading from two fixes
+    assert heading((28.60, 77.20, None), dict(lat=28.601, lon=77.20)) == 0          # north
+    assert heading((28.60, 77.20, None), dict(lat=28.60, lon=77.201)) == 90         # east
+    assert heading((28.60, 77.20, 45), dict(lat=28.60001, lon=77.20)) == 45         # 1 m: keeps the last
+    print("heading ok")

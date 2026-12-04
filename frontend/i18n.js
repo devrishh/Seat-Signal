@@ -51,6 +51,13 @@
     "Every metro line and station": "हर मेट्रो लाइन और स्टेशन",
     "Choose where to start": "शुरुआत की जगह चुनें",
     "Not now": "अभी नहीं",
+    "Heavy traffic right now.": "अभी भारी ट्रैफ़िक है।",
+    "A bike or bike taxi can slip through it. Choose Bike under Change to see the times.": "बाइक या बाइक टैक्सी इसमें से जल्दी निकल सकती है। समय देखने के लिए “बदलें” में बाइक चुनें।",
+    "Traffic is so slow that walking is quicker.": "ट्रैफ़िक इतना धीमा है कि पैदल जल्दी पहुँचेंगे।",
+    "Drive time from Google Maps, with traffic": "Google Maps से ड्राइव का समय, ट्रैफ़िक के साथ",
+    "Ride time from Google Maps, with traffic": "Google Maps से बाइक का समय, ट्रैफ़िक के साथ",
+    "Change": "बदलें", "App picks": "ऐप चुने", "Walk": "पैदल", "Cycle": "साइकिल", "Auto": "ऑटो", "Bike": "बाइक", "Car or drop": "कार या छोड़ने आएँ",
+    "Getting to and from the stop": "स्टॉप तक आना-जाना",
     "You're outside Delhi. Type a place or stop in Delhi instead.": "आप दिल्ली से बाहर हैं। इसके बजाय दिल्ली की कोई जगह या स्टॉप लिखें।",
     "Use my current location": "मेरी मौजूदा जगह से", "We'll pick the stop near you that gives the best trip": "हम आपके पास का वह स्टॉप चुनेंगे जिससे यात्रा सबसे अच्छी हो",
     "Bus stops": "बस स्टॉप", "Places": "जगहें", "Places © OpenStreetMap contributors": "जगहें © OpenStreetMap योगदानकर्ता",
@@ -316,6 +323,7 @@
     [/^Change buses at (.+)\. Walk about 3 minutes, then wait about (\d+) minutes? \((.+)\)\.$/, (m) => `${m[1]} पर बस बदलें। लगभग 3 मिनट पैदल, फिर लगभग ${min(m[2])} इंतज़ार (${tr1(m[3]) ?? m[3]})।`],
     [/^Get off at (.+) and walk to (.+), about 3 minutes, then wait about (\d+) minutes? \((.+)\)\.$/, (m) => `${m[1]} पर उतरें और ${m[2]} तक पैदल जाएँ, लगभग 3 मिनट, फिर लगभग ${min(m[3])} इंतज़ार (${tr1(m[4]) ?? m[4]})।`],
     [/^From (.+) it's about ([\d.]+) km to (.+)\. No DTC bus in our data covers that last stretch\.$/, (m) => `${m[1]} से ${m[3]} लगभग ${m[2]} km है। हमारे डेटा में कोई DTC बस यह आख़िरी हिस्सा नहीं जाती।`],
+    [/^(Walk|Cycle|Auto|Bike|By car) about (\d+) minutes? \(([\d.]+) (m|km)(?:, about ₹([\d.,]+))?\) to (.+?)\.( A long walk, so we've timed an auto\.)?$/, (m) => `${m[6].replace(/ metro station$/, " मेट्रो स्टेशन")} तक ${{ Walk: "पैदल", Cycle: "साइकिल से", Auto: "ऑटो से", Bike: "बाइक से", "By car": "कार से" }[m[1]]} लगभग ${min(m[2])} (${m[3]} ${m[4] === "km" ? "किमी" : "मीटर"}${m[5] ? `, लगभग ₹${m[5]}` : ""})।${m[7] ? " पैदल रास्ता लंबा है, इसलिए ऑटो का समय लिया है।" : ""}`],
     [/^Walk about (\d+) minutes? \((\d+) m\) to (.+) metro station\.$/, (m) => `${m[3]} मेट्रो स्टेशन तक लगभग ${min(m[1])} (${m[2]} मीटर) पैदल।`],
     [/^(comfortable|moderate|busy|packed)$/, (m) => lv(m[1])],
     [/^Wait about (\d+) minutes? \((a train every [\d.]+ minutes|trains run less often now)\), then (.+)$/, (m) => `लगभग ${min(m[1])} इंतज़ार (${tr1(m[2]) ?? "अभी ट्रेनें कम चल रही हैं"}), फिर ${tr1(m[3]) ?? m[3]}`],
@@ -342,6 +350,10 @@
     [/^(\d+) m$/, (m) => `${m[1]} मीटर`], [/^([\d.]+) km$/, (m) => `${m[1]} km`],
     [/^Traffic (\d+)% (slower|faster)$/, (m) => `ट्रैफ़िक ${m[1]}% ${m[2] === "slower" ? "धीमा" : "तेज़"}`],
     [/^Traffic as usual$/, () => "ट्रैफ़िक आम जैसा"],
+    [/^(-?\d+)°(?:, (.+))?\.$/, (m) => `${m[1]}°${m[2] ? `, ${m[2]}` : ""}।`],
+    [/^Raining now\. Buses run slower in rain; the metro keeps its times\.$/, () => "अभी बारिश हो रही है। बारिश में बसें धीमी चलती हैं; मेट्रो अपने समय पर चलती है।"],
+    [/^Rain likely around (.+)\. Leave a little early, or take the metro\.$/, (m) => `लगभग ${m[1]} बारिश की संभावना है। थोड़ा पहले निकलें, या मेट्रो लें।`],
+    [/^Feels like (\d+)°\. Wait in the shade; the metro is cooler\.$/, (m) => `${m[1]}° जैसी गर्मी लग रही है। छाँव में इंतज़ार करें; मेट्रो ठंडी रहती है।`],
     [/^More about this$/, () => "इसके बारे में और"],
     [/^1 more route is hidden$/, () => "1 और रूट छिपा है"],
     [/^(\d+) more routes are hidden$/, (m) => `${m[1]} और रूट छिपे हैं`],
@@ -374,7 +386,7 @@
     [/^(Direct|(\d+) changes?), including about (\d+) minutes? waiting(?: and (\d+) minutes? walking)?$/, (m) =>
       `${m[1] === "Direct" ? "सीधी बस" : `${m[2]} बार बस बदलें`}, लगभग ${min(m[3])} इंतज़ार${m[4] ? ` और ${min(m[4])} पैदल` : ""} सहित`],
     [/^(Direct|(\d+) changes?)\. (?:Plus about (.+), )?(\d+) min door to door\.$/, (m) => {
-      const plus = m[3] ? m[3].replace(/(\d+) minutes? waiting/, (_, n) => `${min(n)} इंतज़ार`).replace(/(\d+) minutes? walking/, (_, n) => `${min(n)} पैदल`).replace(" and ", " और ") : "";
+      const plus = m[3] ? m[3].replace(/(\d+) minutes? waiting/, (_, n) => `${min(n)} इंतज़ार`).replace(/(\d+) minutes? walking/, (_, n) => `${min(n)} पैदल`).replace(/(\d+) minutes? by (auto|bike|car|cycle) to and from the stops/, (_, n, h) => `स्टॉप तक आने-जाने में ${{ auto: "ऑटो से", bike: "बाइक से", car: "कार से", cycle: "साइकिल से" }[h]} ${min(n)}`).replace(/ and /g, " और ") : "";
       return `${m[1] === "Direct" ? "सीधी, बिना बदले" : `${m[2]} बार बदलें`}। ${plus ? `साथ में लगभग ${plus}, ` : ""}घर से मंज़िल तक ${min(m[4])}।`;
     }],
     [/^Bus at (.+)$/, (m) => `${m[1]} पर बस`],
@@ -478,6 +490,8 @@
     [/^E-tickets are only some of the riders, (.+)$/, () => "ई-टिकट कुछ ही यात्रियों के हैं, इसलिए सूचकांक लोगों को गिनता नहीं, भीड़ की तुलना करता है। पिंक पास पर मुफ़्त यात्रा करने वाली महिलाएँ, और काग़ज़ी व पास टिकट, डेटा में बिल्कुल नहीं हैं, इसलिए असली बसें दिखाए गए से ज़्यादा भरी हो सकती हैं। 600 से कम टिकट वाले रूट 'कम डेटा' दिखाए गए हैं। कुछ रूट (लगभग 2% टिकट) मौजूदा समय-सारणी में नहीं हैं, इसलिए उनका समय सिर्फ़ आख़िरी स्टॉप से है। शनिवार का समय कार्यदिवस और रविवार का औसत है, क्योंकि शनिवार का GPS नहीं लिया गया। लाइव बस न दिखे तो इंतज़ार DTC समय-सारणी से है; असली बसें साथ-साथ आ सकती हैं या देर से चल सकती हैं। सफ़र का समय अक्टूबर का है; असामान्य ट्रैफ़िक वाले दिन यह अलग होगा।"],
     [/^Seat Signal is built for the Transport Stack Hackathon 2026, Delhi, (.+)$/, () => "Seat Signal, Transport Stack Hackathon 2026, दिल्ली के लिए बना है, समस्या 2: भीड़ जानने वाला यात्रा प्लानर। डेटा: Transport Stack और IIIT दिल्ली का ONDC बस ई-टिकट डेटा। API दस्तावेज़:"],
     [/^Bus (.+), at (.+)$/, (m) => `बस ${m[1]}, ${m[2]} पर`],
+    [/^Photo from (\d{4})$/, (m) => `${m[1]} की फ़ोटो`],
+    [/^Live bus (.+) to (.+)$/, (m) => `लाइव बस ${m[1]}, ${m[2]} की ओर`],
     [/^seen (\d+) (s|min) ago(?:, (.+))?$/, (m) => `${m[1]} ${m[2] === "s" ? "सेकंड" : "मिनट"} पहले दिखी${m[3] ? `, ${(tr1("This bus is " + m[3]) ?? m[3]).replace(/^यह बस /, "")}` : ""}`],
     [/^(\d+) buses on this route right now, shown on the map$/, (m) => `इस रूट पर अभी ${m[1]} बसें, नक्शे पर दिखाई गईं`],
     [/^1 bus on this route right now, shown on the map$/, () => "इस रूट पर अभी 1 बस, नक्शे पर दिखाई गई"],
