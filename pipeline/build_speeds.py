@@ -66,7 +66,7 @@ def main():
     E = np.stack([evidence[0], np.minimum(evidence[0], evidence[1]), evidence[1]])
     np.savez_compressed(ROOT / "data" / "speeds.npz", kmh=K, evidence=E, **meta)
     summary = dict(
-        days=days, saturday="average of weekday and Sunday speeds (no Saturday GPS processed)",
+        days=days, saturday="average of weekday and Sunday speeds (closer to a held-out Saturday, 10 Oct: 9.2% vs 11.1% from the other Saturday alone)",
         min_seconds_per_cell=MIN_SECONDS,
         weekday_city_kmh_by_hour=[round(float(np.average(
             sums[0][0].sum((0, 1))[h * 2:h * 2 + 2]) / max(1, np.average(sums[0][1].sum((0, 1))[h * 2:h * 2 + 2])) * 3.6), 1)

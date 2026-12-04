@@ -8,13 +8,15 @@ Sundays. Gaps where a stop was missed are shared over the stretches by distance.
 
 Usage: python build_runtimes.py <dir with dDD_HH.npz> <route_stops.json> <out.npz> [days...]
 """
-import glob, json, math, sys
+import glob, json, math, os, sys
 from collections import defaultdict
 import numpy as np
 
 SRC, STOPS, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 DAYS = sys.argv[4].split(",") if len(sys.argv) > 4 else ["14", "15", "16", "18"]
 SUNDAYS = {"18"}
+# the point of each stretch's times to keep: a stretch's times run long, so the middle of each one adds up short of a whole ride
+PCT = float(os.environ.get("RT_PCT", "55"))
 MIN_N = 3                    # observations needed to trust an hour's median for one stretch
 
 rs = json.load(open(STOPS))
@@ -69,12 +71,12 @@ def build(days):
     for (gi, dt, k), lst in obs.items():
         h = np.array([x[0] for x in lst]); v = np.array([x[1] for x in lst])
         arr = out.setdefault(gi, np.full((2, 24, len(seg_km[gi])), np.nan, np.float32))
-        allday = float(np.median(v))
+        allday = float(np.percentile(v, PCT))
         for hr in range(24):
             sel = v[np.abs(((h - hr + 12) % 24) - 12) <= 0]
             if len(sel) < MIN_N:
                 sel = v[np.abs(((h - hr + 12) % 24) - 12) <= 1]           # borrow the neighbouring hours
-            arr[dt, hr, k] = float(np.median(sel)) if len(sel) >= MIN_N else np.nan
+            arr[dt, hr, k] = float(np.percentile(sel, PCT)) if len(sel) >= MIN_N else np.nan
         arr[dt, :, k] = np.where(np.isnan(arr[dt, :, k]), -allday, arr[dt, :, k])  # negative = all-day value, no hourly detail
     return out
 
