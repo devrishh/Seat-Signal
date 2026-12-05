@@ -81,6 +81,7 @@ const IC = {
   back: `<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>`,
   map: `<svg viewBox="0 0 24 24"><path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/></svg>`,
   close: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
+  eye: `<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`,
   mic: `<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>`,
   heart: `<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/></svg>`,
 };
@@ -305,31 +306,56 @@ async function homeWeather() {
   if (v && el) { el.innerHTML = wxHTML(v); el.hidden = false; }
 }
 
-/* ---- Street View (Static API): a photo of the boarding stop, turned to face it; loaded only when seen ---- */
+/* ---- Street View: "See the stop" on bus trips opens Google's look-around view of the boarding stop, only when asked ---- */
 const svSeen = new Map();
 const bearing = (a, b) => { const r = Math.PI / 180, y = Math.sin((b[1] - a[1]) * r) * Math.cos(b[0] * r),
   x = Math.cos(a[0] * r) * Math.sin(b[0] * r) - Math.sin(a[0] * r) * Math.cos(b[0] * r) * Math.cos((b[1] - a[1]) * r);
   return Math.round((Math.atan2(y, x) / r + 360) % 360); };
-const stopPhoto = (p, name) => p ? `<div class="stop-photo" data-at="${p[0]},${p[1]}" data-name="${esc(name)}"></div>` : "";
-const svWatch = "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach((e) => {
+/* The free metadata check: is there Street View within 60 m of the stop? null when not, or when it can't be asked. */
+async function svMeta(at) {
+  if (svSeen.has(at)) return svSeen.get(at);
+  let m = null;
+  try {
+    const key = (await mapConfig()).google_key;
+    if (key) m = await (await fetch(`https://maps.googleapis.com/maps/api/streetview/metadata?location=${at}&radius=60&source=outdoor&key=${key}`)).json();
+  } catch { /* offline: no button */ }
+  m = m?.status === "OK" ? m : null;
+  svSeen.set(at, m);
+  return m;
+}
+const stopView = (p, name) => p ? `<button type="button" class="btn secondary see-stop" data-at="${p[0]},${p[1]}" data-name="${esc(name)}" hidden>${IC.eye}<span>See the stop</span></button>` : "";
+// watch the row the button sits in: a hidden button never comes into view
+const svWatch = "IntersectionObserver" in window ? new IntersectionObserver((es) => es.forEach(async (e) => {
   if (!e.isIntersecting) return;
   svWatch.unobserve(e.target);
-  loadStopPhoto(e.target);
+  const b = $(".see-stop", e.target);
+  if (b && await svMeta(b.dataset.at)) b.hidden = false;
 }), { rootMargin: "100px" }) : null;
-async function loadStopPhoto(el) {
-  const at = el.dataset.at.split(",").map(Number), key = (await mapConfig()).google_key;
-  if (!key) return;
-  let m = svSeen.get(el.dataset.at);
-  if (!m) {                                        // the metadata check is free: is there a picture near the stop?
-    try { m = await (await fetch(`https://maps.googleapis.com/maps/api/streetview/metadata?location=${at}&radius=60&source=outdoor&key=${key}`)).json(); } catch { return; }
-    svSeen.set(el.dataset.at, m);
-  }
-  if (m.status !== "OK") return;
-  const pano = [m.location.lat, m.location.lng];
-  el.innerHTML = `<img alt="Street view near ${el.dataset.name}" loading="lazy" src="https://maps.googleapis.com/maps/api/streetview?size=640x260&scale=2&pano=${m.pano_id}&heading=${bearing(pano, at)}&fov=80&pitch=0&key=${key}">${/^\d{4}/.test(m.date || "") ? `<span class="sp-date">Photo from ${m.date.slice(0, 4)}</span>` : ""}`;
-  el.classList.add("on");
+const watchStops = (root) => svWatch && $$(".see-stop[hidden]", root).forEach((el) => svWatch.observe(el.parentElement));
+async function openStreetView(at, name) {
+  const m = await svMeta(at);
+  if (!m) return;
+  $("#sv")?.remove();                               // one at a time
+  const d = document.createElement("dialog");
+  d.id = "sv"; d.className = "away sv card"; d.setAttribute("aria-labelledby", "sv-title");
+  d.innerHTML = `<div class="sv-head"><h2 class="t-heading" id="sv-title">Street view near ${esc(name)}</h2>
+    <button type="button" class="icon-btn sv-x" aria-label="Close">${IC.close}</button></div>
+    <div class="sv-box"><div class="sv-pano"></div>${/^\d{4}/.test(m.date || "") ? `<span class="sv-date">Photo from ${m.date.slice(0, 4)}</span>` : ""}</div>`;
+  document.body.appendChild(d);
+  const shut = () => { d.close(); d.remove(); };   // removing the dialog drops the panorama
+  $(".sv-x", d).onclick = shut;
+  d.addEventListener("cancel", (e) => { e.preventDefault(); shut(); });   // Esc
+  d.addEventListener("click", (e) => { if (e.target === d) shut(); });     // a tap on the backdrop
+  d.showModal();
+  try {
+    const { StreetViewPanorama } = await (await Basemap.google(await mapConfig())).importLibrary("streetView");
+    if (!d.isConnected) return;
+    const stop = at.split(",").map(Number);
+    new StreetViewPanorama($(".sv-pano", d), { pano: m.pano_id, pov: { heading: bearing([m.location.lat, m.location.lng], stop), pitch: 0 }, zoom: 0,
+      addressControl: false, fullscreenControl: false, linksControl: false, motionTracking: false, motionTrackingControl: false, showRoadLabels: false });
+  } catch { $(".sv-pano", d).innerHTML = `<p class="t-small muted sv-off">Street view could not load. Check your connection and try again.</p>`; }
 }
-const watchPhotos = (root) => svWatch && $$(".stop-photo:not(.on)", root).forEach((el) => svWatch.observe(el));
+document.addEventListener("click", (e) => { const b = e.target.closest?.(".see-stop"); if (b) openStreetView(b.dataset.at, b.dataset.name); });
 const geoSeen = new Map();
 /* The full street address of a point, house number and all, for a From box filled from your location.
    The trip still starts from "Your location" (the key); only the box shows the address. */
@@ -673,19 +699,20 @@ function makeMap(el, { center = DELHI, zoom = 11 } = {}) {
   return m;
 }
 const alive = (m) => liveMaps.includes(m);
-/* A bus on the road now (live feed): a red bus seen from above, turned the way it's heading. Red means live. */
-const BUS3D = `<svg viewBox="0 0 20 44" aria-hidden="true"><rect x="2" y="2" width="16" height="40" rx="4" fill="#C62828"/><rect x="2" y="2" width="4" height="40" rx="3" fill="#EF5350"/><rect x="14" y="2" width="4" height="40" rx="3" fill="#8E1B1B"/><rect x="5" y="9" width="10" height="27" rx="2" fill="#E53935"/><rect x="6.5" y="17" width="7" height="8" rx="1.5" fill="#E6E9ED"/><path d="M7.5 19h5M7.5 21h5M7.5 23h5" stroke="#AEB5BE" stroke-width=".9"/><path d="M4 8Q4 3.6 8 3.6h4Q16 3.6 16 8z" fill="#1E2833"/><path d="M6 6.4q1-1.7 3.2-1.8" stroke="#8DB4D6" stroke-width=".8" fill="none"/><rect x="5" y="38.4" width="10" height="2" rx="1" fill="#1E2833"/><path d="M2.8 10v26M17.2 10v26" stroke="#2A3542" stroke-width=".9"/><circle cx="4.6" cy="3.3" r=".9" fill="#FFE9A8"/><circle cx="15.4" cy="3.3" r=".9" fill="#FFE9A8"/></svg>`;
-const liveBusIcon = (b) => L.divIcon({ className: `live-bus${b.moving === false ? "" : " moving"}`, iconSize: null,
-  html: `<span class="lb-rot" style="transform:rotate(${b.heading ?? 0}deg)">${BUS3D}</span>${b.number ? `<span class="lb-no">${esc(b.number)}</span>` : ""}` });
+/* A bus on the road now (live feed), seen from above and turned the way it's heading: AC red, non-AC green. */
+const busSvg = ([body, lit, dark, roof]) => `<svg viewBox="0 0 20 44" aria-hidden="true"><rect x="2" y="2" width="16" height="40" rx="4" fill="${body}"/><rect x="2" y="2" width="4" height="40" rx="3" fill="${lit}"/><rect x="14" y="2" width="4" height="40" rx="3" fill="${dark}"/><rect x="5" y="9" width="10" height="27" rx="2" fill="${roof}"/><rect x="6.5" y="17" width="7" height="8" rx="1.5" fill="#E6E9ED"/><path d="M7.5 19h5M7.5 21h5M7.5 23h5" stroke="#AEB5BE" stroke-width=".9"/><path d="M4 8Q4 3.6 8 3.6h4Q16 3.6 16 8z" fill="#1E2833"/><path d="M6 6.4q1-1.7 3.2-1.8" stroke="#8DB4D6" stroke-width=".8" fill="none"/><rect x="5" y="38.4" width="10" height="2" rx="1" fill="#1E2833"/><path d="M2.8 10v26M17.2 10v26" stroke="#2A3542" stroke-width=".9"/><circle cx="4.6" cy="3.3" r=".9" fill="#FFE9A8"/><circle cx="15.4" cy="3.3" r=".9" fill="#FFE9A8"/></svg>`;
+const BUS3D = { ac: busSvg(["#C62828", "#EF5350", "#8E1B1B", "#E53935"]), plain: busSvg(["#2E7D32", "#5DB360", "#1B5E20", "#43A047"]) };
+const liveBusIcon = (b) => L.divIcon({ className: `live-bus${b.ac === false ? " non-ac" : ""}${b.moving === false ? "" : " moving"}`, iconSize: null,
+  html: `<span class="lb-rot" style="transform:rotate(${b.heading ?? 0}deg)">${BUS3D[b.ac === false ? "plain" : "ac"]}</span>${b.number ? `<span class="lb-no">${esc(b.number)}</span>` : ""}` });
 const seenAgo = (age) => `seen ${age < 60 ? `${age} s` : `${Math.round(age / 60)} min`} ago`;
-/* Buses on the road near the middle of the map, from the live feed: every 10 s, each gliding to its new place. */
+/* Buses on the road near the middle of the map, from the live feed: every 5 s, each gliding to its new place. */
 function liveBusLayer(m, centre) {
   const lay = L.layerGroup().addTo(m), shown = new Map();
   let timer = 0, moveT = 0, busy = false;
   async function load() {
     clearTimeout(timer);
     if (!alive(m)) return;
-    timer = setTimeout(load, 10000);              // the server reads the feed every ~20 s: asking at 10 s catches each new read
+    timer = setTimeout(load, 5000);               // the feed itself moves every ~25 s; asking at 5 s shows each move within seconds
     if (busy || document.hidden) return;
     if (m.getZoom() < 13) { lay.clearLayers(); shown.clear(); return; }
     const c = centre(), km = Math.min(4, c.distanceTo(m.getBounds().getNorthEast()) / 1000);
@@ -709,7 +736,7 @@ function liveBusLayer(m, centre) {
       el?.classList.toggle("moving", b.moving !== false);
       const rot = el?.querySelector(".lb-rot");
       if (rot && b.heading != null) rot.style.transform = `rotate(${b.heading}deg)`;
-      setTimeout(() => el?.classList.remove("glide"), 1300);
+      setTimeout(() => el?.classList.remove("glide"), 3100);
     }
     for (const [id, mk] of shown) if (!keep.has(id)) { mk.remove(); shown.delete(id); }
   }
@@ -2091,8 +2118,8 @@ function renderPlan(p, from, to) {
       ${isM(o.legs[0])
         ? `<div class="kv"><span>Train at ${esc(o.legs[0].board)}</span><b class="tnum">about ${clock(toMin(o.legs[0].depart))}<small class="kv-sub">from the DMRC timetable</small></b></div>`
         : `<div class="kv"><span>${o.legs[0].route.feeder ? "Feeder" : "Bus"} at ${esc(o.legs[0].board)}</span><b class="tnum">${o.legs[0].wait_source === "live" ? "" : "about "}${clock(toMin(o.legs[0].depart))}<small class="kv-sub">${o.legs[0].wait_source === "live" ? "from the live feed" : `${o.legs[0].wait ? `in about ${plural(o.legs[0].wait, "minute")}, ` : ""}${o.legs[0].route.feeder ? "from the planned feeder timetable" : "from the timetable"}`}</small></b></div>`}
-      ${o.legs[0].route.feeder ? "" : takeMe(o.legs[0].shape?.stops?.[0], o.legs[0].mode === "metro", p.origin_point, "btn secondary take-me-row")}
-      ${stopPhoto(o.legs[0].shape?.stops?.[0], o.legs[0].board)}
+      ${o.legs[0].route.feeder ? "" : isM(o.legs[0]) ? takeMe(o.legs[0].shape?.stops?.[0], true, p.origin_point, "btn secondary take-me-row")
+        : `<div class="stop-acts">${takeMe(o.legs[0].shape?.stops?.[0], false, p.origin_point, "btn secondary take-me-row")}${stopView(o.legs[0].shape?.stops?.[0], o.legs[0].board)}</div>`}
       ${lateNote(o, p.counts?.bus > 0)}
       ${jamNote(o)}
       <div class="kv"><span>How often it comes</span><b>${often(o.legs[0]).replace(/^a /, "A ").replace(/^few/, "Few").replace(/^timetable/, "Timetable").replace(/^trains/, "Trains")}</b></div>
@@ -2124,7 +2151,7 @@ function renderPlan(p, from, to) {
     ${noticeMore("info", "How these times are worked out", "Ride times come from the Transport Stack ETA Calculator for each bus. If it doesn't answer for a bus in time, that ride is timed from how long buses really took on each stretch, from bus GPS in October 2026. When the live feed shows the next bus, the wait is that bus's real arrival; otherwise it's the average wait from the DTC timetable. Stops a short walk apart count as one place, with the walk added. Crowding comes from October 2026 e-tickets. Fares are what October e-tickets cost for the same ride: the DTC fare less the 10% e-ticket discount." + (planMode === "metro" ? " Metro times and waits come from the DMRC timetable, with 3 minutes to get in to the platform and 2 to get out; metro crowding from DMRC's hourly entries and exits at every station, Sep 2024 to Feb 2025; metro fares are DMRC's fares by distance." : ""))}</div>`;
   $$(".opt + .opt", res).forEach((el) => (el.style.marginTop = "12px"));
   wirePlanSwitch(from, to); wireAsk();
-  watchPhotos(res);
+  watchStops(res);
   const wxAt = p.origin_at || RC;                  // rain or heat ahead: said once above the trips
   weatherAt(...wxAt).then((v) => { const el = $("#plan-wx", res); if (v && el && wxAdvice(v)) el.innerHTML = `<div class="notice info wx-note">${IC.sun}<div><p>${wxAdvice(v)}</p></div></div>`; });
   const read = $(".bars-read", res);

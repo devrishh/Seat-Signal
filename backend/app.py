@@ -194,7 +194,8 @@ def live_buses_on(rid: str):
         at, behind = place_bus(rid, b)
         if at is not None:
             out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), plate=b["plate"], age=b["age"], at=at,
-                            behind=behind, heading=b.get("heading"), moving=(b.get("speed") or 0) >= 1))
+                            behind=behind, heading=b.get("heading"), moving=(b.get("speed") or 0) >= 1,
+                            ac=ROUTES[rid]["ac_share"] >= 0.5))
     return out
 
 
@@ -238,7 +239,7 @@ def live_near(lat: float, lon: float, km: float = 2.0):
     out = []
     for _, rid, b in near[:80]:
         lab = route_label(rid)
-        out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), rid=rid, number=lab["number"],
+        out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), rid=rid, number=lab["number"], ac=lab["ac"],
                         towards=lab["towards"], plate=b["plate"], heading=b.get("heading"),
                         age=max(0, round(datetime.now(timezone.utc).timestamp()) - b["ts"]) if b.get("ts") else b["age"],     # counts on between feed reads
                         moving=(b.get("speed") or 0) >= 1))

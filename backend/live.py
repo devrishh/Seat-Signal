@@ -16,7 +16,7 @@ from pathlib import Path
 
 FEED = ("https://dts-backend.transportstack.in/api/dataset/otd/get-file"
         "?agency=delhi-buses&category=realtime_gtfs&filename=VehiclePositions.pb")
-CACHE_S = 20          # the feed updates every few seconds; one download serves everyone for 20 s
+CACHE_S = 10          # the feed itself moves every ~25 s; reading it every 10 s shows each move soon after
 MAX_AGE_S = 300       # a bus not heard from for 5 minutes is left out
 
 

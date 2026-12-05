@@ -1566,19 +1566,29 @@ input.cs-range::-moz-range-progress { background: transparent; }
 .wx { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: var(--xs); }
 .wx svg, .wx-note svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; flex-shrink: 0; }
 .wx-note { margin-bottom: var(--md); }
-.stop-photo { min-height: 1px; }
-.stop-photo.on { margin-top: var(--md); border-radius: var(--r-control); overflow: hidden; background: var(--paper); aspect-ratio: 640 / 260; }
-.stop-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.stop-photo.on { position: relative; }
-.sp-date { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; color: #fff; background: rgba(20, 24, 30, .68); }
+.stop-acts { display: flex; flex-wrap: wrap; gap: var(--sm); margin-top: var(--sm); }
+.stop-acts .take-me-row { flex: 1 1 200px; width: auto; margin-top: 0; }
+.see-stop { flex: 1 1 160px; min-height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; }
+.see-stop[hidden] { display: none; }
+.see-stop svg { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sv { width: min(720px, calc(100vw - 24px)); padding: var(--lg); text-align: left; }
+.sv-head { display: flex; align-items: center; justify-content: space-between; gap: var(--md); margin-bottom: var(--md); }
+.sv-head h2 { margin: 0; }
+.sv-x { flex: none; }
+.sv-x svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.sv-box { position: relative; }
+.sv-pano { height: min(60vh, 480px); border-radius: var(--r-control); overflow: hidden; background: var(--paper); }
+.sv-off { padding: var(--lg); }
+.sv-date { position: absolute; left: 8px; top: 8px; z-index: 2; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; color: #fff; background: rgba(20, 24, 30, .68); pointer-events: none; }
 
-/* live buses: red, seen from above, turned the way they're going; a soft pulse while moving */
-.live-bus { width: 34px; height: 34px; margin: -17px 0 0 -17px; position: relative; }
-.live-bus.glide { transition: transform 1.2s linear; }
+/* live buses: AC red, non-AC green (Delhi's own colours), seen from above, turned the way they're going; a soft pulse while moving */
+.live-bus { width: 34px; height: 34px; margin: -17px 0 0 -17px; }      /* never position: relative: Leaflet places markers absolutely */
+.live-bus.glide { transition: transform 3s linear; }
 .lb-rot { position: absolute; inset: 0; display: grid; place-items: center; transition: transform .8s ease; }
 .lb-rot svg { width: 14px; height: 31px; filter: drop-shadow(1.5px 3px 2px rgba(20, 10, 10, .38)); }
-.live-bus.moving::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: rgba(229, 57, 53, .28); animation: lb-pulse 2s ease-out infinite; }
+.live-bus.moving::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--lb-pulse, rgba(229, 57, 53, .28)); animation: lb-pulse 2s ease-out infinite; }
 @keyframes lb-pulse { from { transform: scale(.5); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
-.lb-no { display: none; position: absolute; top: 31px; left: 50%; transform: translateX(-50%); padding: 0 5px; border-radius: 6px; font: 700 10px/16px 'Hanken Grotesk', sans-serif; white-space: nowrap; color: #fff; background: #B71C1C; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+.lb-no { display: none; position: absolute; top: 31px; left: 50%; transform: translateX(-50%); padding: 0 5px; border-radius: 6px; font: 700 10px/16px 'Hanken Grotesk', sans-serif; white-space: nowrap; color: #fff; background: var(--lb-chip, #B71C1C); box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
 .lb-near .lb-no { display: block; }
 @media (prefers-reduced-motion: reduce) { .live-bus.moving::before { animation: none; opacity: .5; } .live-bus.glide, .lb-rot { transition: none; } }
+.live-bus.non-ac { --lb-pulse: rgba(46, 125, 50, .3); --lb-chip: #1B5E20; }
