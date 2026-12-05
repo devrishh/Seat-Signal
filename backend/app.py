@@ -153,6 +153,17 @@ def _stops_near_bus(rid: str, lat: float, lon: float, km: float = 0.6) -> list[t
 PACE_MAX = 60             # a gap bigger than this is a mismatch in the feed, not a real delay
 
 
+def bus_heading(rid: str, b: dict) -> float | None:
+    """The way a live bus faces, along its route's road. The feed has no bearing, and one worked out from
+    two fixes is missing until the bus moves and can be skewed by GPS jitter; the road fixes both."""
+    road, h = TRAVEL.road_bearing(rid, b["lat"], b["lon"]), b.get("heading")
+    if road is None or h is None:
+        return road if h is None else h
+    off = lambda a, c: abs((a - c + 180) % 360 - 180)
+    best = min((road, (road + 180) % 360), key=lambda r: off(h, r))   # either way along the road
+    return best if off(h, best) <= 60 else h
+
+
 def place_bus(rid: str, b: dict) -> tuple[int | None, int | None]:
     """Where a live bus is along its route (stop index) and how many minutes slower than usual it is.
     The nearest stop alone can be the wrong one where a route uses a road twice, so among the stops
@@ -194,7 +205,7 @@ def live_buses_on(rid: str):
         at, behind = place_bus(rid, b)
         if at is not None:
             out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), plate=b["plate"], age=b["age"], at=at,
-                            behind=behind, heading=b.get("heading"), moving=(b.get("speed") or 0) >= 1,
+                            behind=behind, heading=bus_heading(rid, b), moving=(b.get("speed") or 0) >= 1,
                             ac=ROUTES[rid]["ac_share"] >= 0.5))
     return out
 
@@ -224,13 +235,17 @@ def walk(a: str, b: str):
 
 
 @app.get("/api/live/near")
-def live_near(lat: float, lon: float, km: float = 2.0):
-    """Buses on the road now (live feed) within km of a point, nearest first. The point is used for this answer only."""
+def live_near(lat: float, lon: float, km: float = 2.0, routes: str = ""):
+    """Buses on the road now (live feed) within km of a point, nearest first. The point is used for this answer only.
+    routes (route ids, comma-separated) keeps only those routes' buses, anywhere in Delhi (a trip's or a bus's route)."""
     if not LIVE.on:
         return dict(on=False, buses=[])
-    km = min(max(km, 0.3), 4.0)
+    only = {r for r in routes.split(",") if r}
+    km = min(max(km, 0.3), 60.0 if only else 4.0)                 # a few routes: anywhere in Delhi
     near = []
     for rid, bs in LIVE.buses().items():
+        if only and rid not in only:
+            continue
         for b in bs:
             d = _hav_km(lat, lon, b["lat"], b["lon"])
             if d <= km:
@@ -240,10 +255,36 @@ def live_near(lat: float, lon: float, km: float = 2.0):
     for _, rid, b in near[:80]:
         lab = route_label(rid)
         out.append(dict(lat=round(b["lat"], 5), lon=round(b["lon"], 5), rid=rid, number=lab["number"], ac=lab["ac"],
-                        towards=lab["towards"], plate=b["plate"], heading=b.get("heading"),
+                        towards=lab["towards"], plate=b["plate"], heading=bus_heading(rid, b),
                         age=max(0, round(datetime.now(timezone.utc).timestamp()) - b["ts"]) if b.get("ts") else b["age"],     # counts on between feed reads
                         moving=(b.get("speed") or 0) >= 1))
     return dict(on=True, buses=out)
+
+
+@app.get("/api/live/bus/{rid}")
+def live_bus(rid: str, plate: str):
+    """One live bus: where it is now, its expected time at each stop still ahead (the usual ride times at
+    this hour, counted from where the feed last saw it), and its route's line with crowding now, to draw."""
+    if rid not in ROUTES:
+        raise HTTPException(404, "Unknown route")
+    b = next((x for x in LIVE.buses().get(rid, []) if x["plate"] == plate), None) if LIVE.on else None
+    if b is None:
+        raise HTTPException(404, "This bus is no longer in the live feed")
+    r, now = ROUTES[rid], datetime.now(IST)
+    n, d = len(r["stops"]), 2 if now.weekday() == 6 else 1 if now.weekday() == 5 else 0
+    minute = now.hour * 60 + now.minute + now.second / 60
+    age = max(0, round(datetime.now(timezone.utc).timestamp()) - b["ts"]) if b.get("ts") else b["age"]
+    at, behind = place_bus(rid, b)
+    times = TRAVEL.ride(rid, r["stops"], at, n - 1, minute, d)[0] if at is not None and at < n - 1 else [0.0]
+    stops = []
+    for k, s in enumerate(r["stops"]):
+        e = None if at is None or k < at else max(0.0, times[k - at] - age / 60)     # it has moved on since it was seen
+        stops.append(dict(name=STOPS[s]["name"], key=s, eta=None if e is None else round(e),
+                          time=None if e is None else ampm(int(minute + e))))
+    return dict(route=route_label(rid), plate=plate, at=at, behind=behind, age=age, lat=round(b["lat"], 5),
+                lon=round(b["lon"], 5), heading=bus_heading(rid, b), stops=stops,
+                shape=TRAVEL.shape(rid, 0, n - 1),
+                profile=[round(float(x)) for x in r["crowd"][d][int(minute // 30) % 48]])
 
 
 @app.get("/api/live_debug/{rid}", include_in_schema=False)

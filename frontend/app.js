@@ -705,8 +705,42 @@ const BUS3D = { ac: busSvg(["#C62828", "#EF5350", "#8E1B1B", "#E53935"]), plain:
 const liveBusIcon = (b) => L.divIcon({ className: `live-bus${b.ac === false ? " non-ac" : ""}${b.moving === false ? "" : " moving"}`, iconSize: null,
   html: `<span class="lb-rot" style="transform:rotate(${b.heading ?? 0}deg)">${BUS3D[b.ac === false ? "plain" : "ac"]}</span>${b.number ? `<span class="lb-no">${esc(b.number)}</span>` : ""}` });
 const seenAgo = (age) => `seen ${age < 60 ? `${age} s` : `${Math.round(age / 60)} min`} ago`;
-/* Buses on the road near the middle of the map, from the live feed: every 5 s, each gliding to its new place. */
-function liveBusLayer(m, centre) {
+/* A tapped live bus: a card with its route and the stops ahead with expected times, each behind a button.
+   Route draws the whole route (crowding now) with the bus on it, live, until the card closes. */
+async function openBus(m, rid, reg, mk) {
+  const card = document.createElement("div"); card.className = "map-pop bus-pop";
+  card.innerHTML = `<div class="bp-body"><small>Loading this bus…</small></div>`;
+  const body = card.firstChild;                     // the details go in here, so a close button the host adds stays
+  // a map can show the card its own way (the home map floats it over the map); else the dock under the map
+  const host = m._busHost || { show: (c) => openCard(m, c, mk), onClose: (fn) => (m._onCardClose = fn) };
+  host.show(card, mk);
+  host.onClose(() => { m._liveFocus = null; });
+  const d = await api(`/api/live/bus/${enc(rid)}?plate=${enc(reg)}`).catch(() => null);
+  if (!card.isConnected) return;
+  if (!d) { body.innerHTML = `<small>This bus is no longer in the live feed.</small>`; return; }
+  const ahead = d.stops.map((s, k) => ({ ...s, k })).filter((s) => s.eta != null);
+  const late = Math.abs(d.behind ?? 99) <= 15 && paceText(d.behind) ? `, ${paceText(d.behind)}` : "";   // bigger gaps are a wrong trip start in the feed
+  body.innerHTML = `<div class="bp-head">${plate(d.route, "sm")}<div><b>Towards ${esc(d.route.towards)}</b><small>${seenAgo(d.age)}${late}</small></div></div>
+    <div class="map-pop-btns"><button type="button" class="btn secondary" data-a="route" aria-pressed="false">${IC.map}<span>Route</span></button><button type="button" class="btn secondary" data-a="sched" aria-expanded="false">${IC.clock}<span>Schedule</span></button></div>
+    <div class="bp-sched" hidden>${ahead.length ? `<p class="t-caption muted">Expected times, from the usual ride times now</p><ol>${ahead.map((s) => `<li${s.k === d.at ? ' class="now"' : ""}><span>${esc(s.name)}</span><b>${s.eta === 0 ? "Here now" : `${esc(s.time)}<small>In ${s.eta} min</small>`}</b></li>`).join("")}</ol>` : `<small>We can't place this bus on its route right now.</small>`}</div>`;
+  const sched = $(".bp-sched", card), bs = $('[data-a="sched"]', card), br = $('[data-a="route"]', card);
+  bs.onclick = () => { sched.hidden = !sched.hidden; bs.setAttribute("aria-expanded", !sched.hidden); if (!sched.hidden) $("li.now", sched)?.scrollIntoView({ block: "nearest" }); };
+  let lay = null;
+  const hide = () => { if (lay) { clearRides(lay); m.removeLayer(lay); lay = null; } m._liveFocus = null; br.setAttribute("aria-pressed", "false"); };
+  br.onclick = () => {
+    if (lay) return hide();
+    lay = L.featureGroup().addTo(m);
+    drawRide(lay, d.shape, d.profile, d.stops.map((s) => s.name), { map: m, keys: d.stops.map((s) => s.key) });
+    m._liveFocus = { rid, plate: reg };               // keep this route's live buses on, zoomed out to the whole route
+    br.setAttribute("aria-pressed", "true");
+    mk.setZIndexOffset(1500);
+    fitTo(m, lay, 24);
+  };
+  host.onClose(() => { hide(); mk.setZIndexOffset(700); });
+}
+/* Buses on the road near the middle of the map, from the live feed: every 5 s, each gliding to its new place.
+   routes, if given, returns the route ids to show (a trip map: only that trip's buses; none = no buses). */
+function liveBusLayer(m, centre, routes) {
   const lay = L.layerGroup().addTo(m), shown = new Map();
   let timer = 0, moveT = 0, busy = false;
   async function load() {
@@ -714,10 +748,11 @@ function liveBusLayer(m, centre) {
     if (!alive(m)) return;
     timer = setTimeout(load, 5000);               // the feed itself moves every ~25 s; asking at 5 s shows each move within seconds
     if (busy || document.hidden) return;
-    if (m.getZoom() < 13) { lay.clearLayers(); shown.clear(); return; }
-    const c = centre(), km = Math.min(4, c.distanceTo(m.getBounds().getNorthEast()) / 1000);
+    const f = m._liveFocus, only = f ? [f.rid] : routes?.();       // a bus's route on show: that route's buses
+    if (m.getZoom() < (f ? 0 : only ? 11 : 13) || (only && !only.length)) { lay.clearLayers(); shown.clear(); return; }
+    const c = centre(), km = only ? 60 : Math.min(4, c.distanceTo(m.getBounds().getNorthEast()) / 1000);   // a few routes: all their buses, anywhere
     busy = true;
-    const d = await api(`/api/live/near?lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&km=${km.toFixed(1)}`).catch(() => null);
+    const d = await api(`/api/live/near?lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&km=${km.toFixed(1)}${only ? `&routes=${enc(only.join(","))}` : ""}`).catch(() => null);
     busy = false;
     if (!d || !alive(m)) return;
     const keep = new Set();
@@ -727,6 +762,7 @@ function liveBusLayer(m, centre) {
       let mk = shown.get(id);
       if (!mk) {
         mk = L.marker([b.lat, b.lon], { icon: liveBusIcon(b), keyboard: false, zIndexOffset: 700 }).bindTooltip(tipText, { direction: "top", offset: [0, -16] }).addTo(lay);
+        if (b.plate) { const rid = b.rid, reg = b.plate, it = mk; mk.on("click", () => openBus(m, rid, reg, it)); }
         shown.set(id, mk);
         continue;
       }
@@ -738,7 +774,7 @@ function liveBusLayer(m, centre) {
       if (rot && b.heading != null) rot.style.transform = `rotate(${b.heading}deg)`;
       setTimeout(() => el?.classList.remove("glide"), 3100);
     }
-    for (const [id, mk] of shown) if (!keep.has(id)) { mk.remove(); shown.delete(id); }
+    for (const [id, mk] of shown) if (!keep.has(id) && id !== m._liveFocus?.plate) { mk.remove(); shown.delete(id); }   // the tapped bus stays while its card is open
   }
   m.on("moveend", () => { clearTimeout(moveT); moveT = setTimeout(load, 400); });
   m.on("zoomend", () => m.getContainer().classList.toggle("lb-near", m.getZoom() >= 15));
@@ -1051,7 +1087,8 @@ function homeMap() {
   const aimEl = $(".home-aim", mapEl), dot = $(".ad", aimEl), tip = $("#home-tip"), go = $("#home-go");
   let ax = 0, ay = 0, y = 0, at = 1, snaps = [0, 0, 0, 0], sheetPan = false, look = 0;
   let pickCard = null, walk = null, floats = null;                // the card of a tapped bus or metro, and the walk line to it
-  const unpick = () => { if (pickCard) $("#home-tip")?.classList.remove("hide"); pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; };
+  let busClose = null;                                            // a live bus's card: what to undo when it goes
+  const unpick = () => { if (pickCard) $("#home-tip")?.classList.remove("hide"); pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; const f = busClose; busClose = null; f?.(); };
   const aimAt = () => m.containerPointToLatLng([ax, ay]);
   function placeAim(anim) {
     const W = mapEl.clientWidth, H = mapEl.clientHeight;
@@ -1196,9 +1233,23 @@ function homeMap() {
   const tipBox = () => { const w = Math.max(100, tip.offsetWidth) / 2 + 6; return [ax - w, ay - 36 - Math.max(34, tip.offsetHeight) - 4, ax + w, ay - 34]; };
   floats = nearbyFloats(m, { aimAt, quiet: () => sheetPan, onPick: showStop, view: seen, avoid: () => [tipBox()],   // the name comes back over the dot as they rise
     placedMust: (boxes) => tip.classList.toggle("covered", hits(tipBox(), boxes)) });
+  m._busHost = {                                                   // a tapped live bus: its card floats like a stop's
+    show(card, mk) {
+      unpick();
+      card.classList.add("home-pick");
+      card.insertAdjacentHTML("afterbegin", `<button type="button" class="map-dock-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`);
+      L.DomEvent.disableClickPropagation(card); L.DomEvent.disableScrollPropagation(card);
+      $(".map-dock-x", card).onclick = unpick;
+      mk.getElement()?.classList.add("is-sel");
+      pickCard = card; busClose = () => mk.getElement()?.classList.remove("is-sel");
+      placeCard(card);
+    },
+    onClose(fn) { const sel = busClose; busClose = () => { sel?.(); fn(); }; },
+  };
   mapConfig().then((c) => c.live && liveBusLayer(m, aimAt)).catch(() => {});   // the nearest stop or station wins over the place name
   let dropT;
-  m.on("movestart", () => { if (sheetPan) return; unpick(); look++; $(".ad-far", mapEl).hidden = true; clearTimeout(dropT); liftDot(dot, true); tip.classList.add("hide"); tip.classList.remove("covered"); });
+  // a bus's route on show: its card stays while you look around the route
+  m.on("movestart", () => { if (sheetPan) return; if (!m._liveFocus) unpick(); look++; $(".ad-far", mapEl).hidden = true; clearTimeout(dropT); liftDot(dot, true); tip.classList.add("hide"); tip.classList.remove("covered"); });
   m.on("moveend", () => {
     if (sheetPan) { sheetPan = false; return; }
     dropT = setTimeout(() => dot.classList.contains("up") && liftDot(dot, false), 60);
@@ -1448,6 +1499,9 @@ function setupPlanMap() {
     });
   });
   stationsLayer(planMap, { pick: choose }).catch(() => {});
+  const pm = planMap;
+  // live buses on the shown trip's own bus routes only (all buses nearby would bury the trip line)
+  mapConfig().then((c) => c.live && liveBusLayer(pm, () => pm.getCenter(), () => (lastPlan?.options?.[tripShown]?.legs || []).filter((l) => l.mode !== "metro" && !l.route.feeder).map((l) => l.route.id))).catch(() => {});
   stopsLayer(planMap, { pick: choose }).then((list) => {
     $("#near-me").onclick = async () => {
       const btn = $("#near-me");
@@ -1827,6 +1881,7 @@ function walkLine(from, to) {
 }
 function showTripOnMap(o, i) {
   if (!planMap || !tripLayer || !alive(planMap)) return;
+  closeCard(planMap);                              // a tapped bus's card and route belong to the trip shown before
   walkDraw++;
   tripShown = i; placePlanMap(i);
   clearRides(tripLayer);
@@ -2542,7 +2597,7 @@ async function pageRoute(id) {
       fitControl(m, "Show whole route", () => fitTo(m, lay));
       if (r.live?.length) {                // buses on this route right now, from the live feed
         r.live.forEach((b) => L.marker([b.lat, b.lon], { icon: liveBusIcon(b), keyboard: false, zIndexOffset: 900 })
-          .bindTooltip(`Bus ${esc(b.plate)}, at ${esc(r.stops[b.at].name)}<br><span class="muted">seen ${b.age < 60 ? `${b.age} s` : `${Math.round(b.age / 60)} min`} ago${paceText(b.behind) ? `, ${paceText(b.behind)}` : ""}</span>`, { direction: "top", offset: [0, -12] }).addTo(m));
+          .bindTooltip(`Bus ${esc(b.plate)}, at ${esc(r.stops[b.at].name)}<br><span class="muted">seen ${b.age < 60 ? `${b.age} s` : `${Math.round(b.age / 60)} min`} ago${paceText(b.behind) ? `, ${paceText(b.behind)}` : ""}</span>`, { direction: "top", offset: [0, -12] }).on("click", (e) => openBus(m, r.route.id, b.plate, e.target)).addTo(m));   // a card with this bus's stops ahead
       }
       // the list and the map point at each other
       $$("#route-stops .st").forEach((el, k) => { el.onmouseenter = el.onfocus = () => ride.highlight(k, true); el.onmouseleave = el.onblur = () => ride.highlight(k, false); });

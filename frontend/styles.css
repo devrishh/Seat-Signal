@@ -1592,3 +1592,21 @@ input.cs-range::-moz-range-progress { background: transparent; }
 .lb-near .lb-no { display: block; }
 @media (prefers-reduced-motion: reduce) { .live-bus.moving::before { animation: none; opacity: .5; } .live-bus.glide, .lb-rot { transition: none; } }
 .live-bus.non-ac { --lb-pulse: rgba(46, 125, 50, .3); --lb-chip: #1B5E20; }
+
+/* A tapped live bus: its card (Route, Schedule) and the bus marked on the map */
+.live-bus.is-sel::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 3px solid var(--map-ctl-ink, #222); opacity: .55; }
+.live-bus.is-sel .lb-no { display: block; }
+.bus-pop .bp-head { display: flex; align-items: center; gap: 8px; }
+.bus-pop .bp-head > div { display: grid; min-width: 0; }
+.bus-pop .map-pop-btns .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.bus-pop .map-pop-btns .btn svg { width: 18px; height: 18px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bus-pop .btn[aria-pressed="true"], .bus-pop .btn[aria-expanded="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.bp-sched { margin-top: 6px; }
+.bp-sched ol { list-style: none; margin: 4px 0 0; padding: 0; max-height: 240px; overflow-y: auto; border-top: 1px solid var(--line); }
+.bp-sched li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 2px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 18px; }
+.bp-sched li span { overflow-wrap: anywhere; }
+.bp-sched li b { flex-shrink: 0; font-size: 13px; text-align: right; }
+.bp-sched li b small { display: block; font-weight: 500; }
+.bp-sched li.now { font-weight: 700; }
+.bus-pop .bp-body { display: grid; gap: 6px; }
+.home-pick.bus-pop .bp-head { padding-right: 30px; }

@@ -19,6 +19,24 @@ from pathlib import Path
 import numpy as np
 
 
+def along_bearing(line: np.ndarray, lat: float, lon: float, max_m: float = 80) -> float | None:
+    """Degrees clockwise from north of the piece of a polyline ([[lat, lon], ...], in travel order)
+    nearest to a point, or None when the line is further than max_m away."""
+    if line is None or len(line) < 2:
+        return None
+    k = math.cos(math.radians(lat))
+    y, x = (line[:, 0] - lat) * 111_320, (line[:, 1] - lon) * 111_320 * k     # metres from the point
+    ay, ax, dy, dx = y[:-1], x[:-1], y[1:] - y[:-1], x[1:] - x[:-1]
+    L2 = dy * dy + dx * dx
+    t = np.clip(-(ay * dy + ax * dx) / np.where(L2 > 0, L2, 1), 0, 1)
+    d2 = (ay + t * dy) ** 2 + (ax + t * dx) ** 2
+    d2[L2 == 0] = np.inf
+    i = int(np.argmin(d2))
+    if not np.isfinite(d2[i]) or d2[i] > max_m * max_m:
+        return None
+    return round(math.degrees(math.atan2(dx[i], dy[i])) % 360)
+
+
 def _hav(la1, lo1, la2, lo2):
     la1, lo1, la2, lo2 = map(np.radians, (la1, lo1, la2, lo2))
     h = np.sin((la2 - la1) / 2) ** 2 + np.cos(la1) * np.cos(la2) * np.sin((lo2 - lo1) / 2) ** 2
@@ -195,6 +213,16 @@ class Travel:
             return float(g["lat"][i]), float(g["lon"][i])
         return None
 
+    def road_bearing(self, rid: str, lat: float, lon: float) -> float | None:
+        """The way route rid runs at a point (its GTFS road line, else straight between its stops)."""
+        g = self.geo.get(rid)
+        if not g or g["source"] == "none":
+            return None
+        if "_line" not in g:
+            pts = [self.point(rid, i) for i in range(len(g["own_lat"]))]
+            g["_line"] = g["path"] if "path" in g else np.array([p for p in pts if p], float).reshape(-1, 2)
+        return along_bearing(g["_line"], lat, lon, 200)       # buses wait at terminals and the GTFS line can be off by 100 m or so
+
     def same_place(self, name: str, rid1: str, i: int, rid2: str, j: int, km: float = 0.8) -> bool:
         """Two routes share a stop name; is it really one place? Some names repeat across Delhi
         (there is more than one Ganesh Nagar), and a change of bus must not teleport."""
@@ -257,3 +285,11 @@ class Travel:
         for rid, r in routes.items():
             by[self.geo[rid]["source"]] += r["tickets"]
         return {k: round(v / tot, 4) for k, v in by.items()}
+
+
+if __name__ == "__main__":                            # self-check: bearing along a line
+    L = np.array([[28.60, 77.20], [28.60, 77.21], [28.61, 77.21]])   # east, then north
+    assert along_bearing(L, 28.6001, 77.205) == 90
+    assert along_bearing(L, 28.605, 77.2101) == 0
+    assert along_bearing(L, 28.70, 77.20) is None                    # 11 km off the line
+    print("along_bearing ok")

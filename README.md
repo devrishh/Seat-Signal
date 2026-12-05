@@ -54,7 +54,7 @@ The repo runs on Vercel as it is: `index.py` points Vercel to the app, and `.ver
 ## What's in the app
 
 - **Home crowd card, bus or metro.** The crowd index card on the home page follows the Bus | Metro switch. For buses it is the network's riders on board against the busiest weekday half hour. For the metro (`/api/metro/pulse`) it is how full a typical rider's train is: each stretch's crowd index, weighted by how many ride it, on the same 0–100 bands. The two lists under it become the busiest and calmest metro lines.
-- **Live buses.** When you plan for now, each trip shows where the next bus is ("4 stops away, due in about 6 min"), and route pages show the buses on the route, from the Delhi Transport Stack GTFS-Realtime feed.
+- **Live buses.** When you plan for now, each trip shows where the next bus is ("4 stops away, due in about 6 min"), route pages show the buses on the route, and each trip map shows the live buses on that trip's own routes, from the Delhi Transport Stack GTFS-Realtime feed.
 - **A second opinion.** Each trip card also shows the Transport Stack ETA Calculator's ride time next to ours. On 77 real October rides ours was typically 2.4 minutes off and the calculator's 4.3.
 - **Plan a trip.** Pick two stops and a time. Each bus option shows when the bus reaches your stop (from the live feed when it can see the bus) and when you arrive, the trip time including waiting and any short walk, how often the bus comes, how crowded it usually is, your chance of a seat, the fare, and a map with each stretch coloured by crowding. Sort by fastest, calmest or cheapest. If leaving a little earlier or later is much calmer, it tells you.
 - **Best time to travel.** Your trip checked every half hour from 5:30 am to 11 pm.
@@ -114,6 +114,8 @@ The app's data is also available as JSON. Interactive docs are at `/docs` on a r
 | `/api/routes?q=` | Route search |
 | `/api/route/{id}?time=&day=` | Crowding through the day and along the route |
 | `/api/pulse?time=&day=` | Citywide crowding, busiest and calmest routes |
+| `/api/live/near?lat=&lon=&km=&routes=` | Live buses near a point, optionally only some routes' |
+| `/api/live/bus/{route}?plate=` | One live bus: the stops ahead with expected times, and its route to draw |
 | `/api/validation` | All the checks |
 
 ## Project layout
