@@ -907,7 +907,7 @@ def stops_map():
 ETA_POOL = ThreadPoolExecutor(max_workers=32)
 ETA_ASKING: dict = {}      # legs already being asked: a repeat look waits on the same call instead of queueing another
 TRAFFIC_POOL = ThreadPoolExecutor(max_workers=8)      # its own workers: slow ETA calls must not queue the traffic ones
-ETA_BUDGET_S = 2.5        # a plan doesn't wait longer; answers still coming are cached and the app asks again
+ETA_BUDGET_S = 1.2        # a plan doesn't wait longer; answers still coming are cached and the app asks again
 
 
 def eta_ratios(jobs: dict, d: int, pending: list | None = None) -> dict:
@@ -941,7 +941,7 @@ def eta_ratios(jobs: dict, d: int, pending: list | None = None) -> dict:
     return out
 
 
-TRAFFIC_BUDGET_S = 3.5
+TRAFFIC_BUDGET_S = 1.6
 
 
 def traffic_start(jobs: dict) -> dict:

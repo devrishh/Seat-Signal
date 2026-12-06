@@ -3347,7 +3347,19 @@ const SAA = {
   },
 };
 const SAA_PAGES = { crowd_map: "#/load", metro_lines: "#/routes?mode=metro", routes: "#/routes", stops: "#/stops", about: "#/about", home: "#/" };
-const SAA_TRY = ["Rajiv Chowk to Saket by metro", "Will I get a seat from CP to Dwarka by bus?", "Next train at Rajiv Chowk", "Best time to leave from Nehru Place to CP", "Show the crowd map"];
+const SAA_FOLLOW = [
+  { k: "seat", en: "Will I get a seat?", hi: "क्या सीट मिलेगी?" }, { k: "crowd", en: "How crowded is it?", hi: "कितनी भीड़ है?" },
+  { k: "fare", en: "What's the fare?", hi: "किराया कितना है?" }, { k: "wait", en: "When is the next one?", hi: "अगली कब आएगी?" },
+  { k: "best_time", en: "Best time to leave", hi: "निकलने का सबसे अच्छा समय" },
+];
+const pick = (t, r) => ({ t, r: { lang: "en", trip: null, ask: "none", page: null, place: null, ...r } });          // a tap-able question, already sorted: no model call
+const SAA_TRY = [
+  pick("Rajiv Chowk to Saket by metro", { intent: "plan", reply: "Filled in Rajiv Chowk to Saket. The trips are on the page.", trip: { start: "Rajiv Chowk", end: "Saket", mode: "metro", time: null, day: null } }),
+  pick("Will I get a seat from CP to Dwarka by bus?", { intent: "plan", reply: "Checking Connaught Place to Dwarka…", ask: "seat", trip: { start: "Connaught Place", end: "Dwarka", mode: "bus", time: null, day: null } }),
+  pick("Next train at Rajiv Chowk", { intent: "station", reply: "Looking up trains at Rajiv Chowk…", place: "Rajiv Chowk" }),
+  pick("Best time to leave from Nehru Place to CP", { intent: "plan", reply: "Checking Nehru Place to Connaught Place…", ask: "best_time", trip: { start: "Nehru Place", end: "Connaught Place", mode: "bus", time: null, day: null } }),
+  pick("Show the crowd map", { intent: "page", reply: "Opening the crowd map.", page: "crowd_map" }),
+];
 /* The answer to a question about a trip, from the trip the page has just worked out (its best one, or the one on screen) */
 function tripAnswer(ask, p, o, lang) {
   const T = SAA[lang], m = T.mode[planMode], a = p.origin, b = p.destination;
@@ -3364,7 +3376,7 @@ function tripAnswer(ask, p, o, lang) {
   return null;
 }
 async function waitPlan(before) {          // the trips for what was just filled in
-  for (let i = 0; i < 100 && !(lastPlan && lastPlan !== before && lastPlan.options && $("#results .opt, #results .state")); i++) await new Promise((r) => setTimeout(r, 200));
+  for (let i = 0; i < 250 && !(lastPlan && lastPlan !== before && lastPlan.options && $("#results .opt, #results .state")); i++) await new Promise((r) => setTimeout(r, 80));
   return lastPlan !== before ? lastPlan : null;
 }
 async function applyTrip(t) {          // fill the Plan page's boxes and search, as if the rider had done it
@@ -3372,7 +3384,7 @@ async function applyTrip(t) {          // fill the Plan page's boxes and search,
   if (here() && planMode === t.mode) { /* already on it */ }
   else if (here()) chooseMode(t.mode);
   else location.hash = `#/plan?mode=${t.mode}`;
-  for (let i = 0; i < 60 && !(here() && planMode === t.mode); i++) await new Promise((r) => setTimeout(r, 50));
+  for (let i = 0; i < 150 && !(here() && planMode === t.mode); i++) await new Promise((r) => setTimeout(r, 20));
   const fi = $("#p-from"), ti = $("#p-to");
   if (!fi || !ti || !here()) return false;
   fi.value = t.start; ti.value = t.end; delete fi.dataset.key; delete ti.dataset.key;      // the search resolves the words, as for typing
@@ -3401,86 +3413,115 @@ function initChat() {
         <ul><li>"Rajiv Chowk to Saket by metro"</li><li>"Will I get a seat from CP to Dwarka by bus?"</li><li>"CP se Dwarka bus, subah 8:30 baje"</li><li>"मुझे नेहरू प्लेस जाना है, कश्मीरी गेट से"</li><li>"Next train at Rajiv Chowk"</li></ul>
         <h3>Good to know</h3>
         <p>Type, or tap the mic and speak, in Hindi, English or a mix.</p>
+        <p>Ask one question at a time. Saathi answers each one from the trip on your screen.</p>
         <p>Saathi only helps with bus and metro trips in Delhi and with this app. It doesn't answer other questions. Its answers come from the same data as the trip page.</p>
+        <button type="button" class="chat-new">Start a new chat</button>
       </div>
       <div class="chat-log" aria-live="polite"></div>
+      <p class="chat-hint">One question at a time, please.</p>
       <form class="chat-form"><input type="text" class="chat-in" maxlength="500" autocomplete="off" placeholder="Ask in Hindi or English" aria-label="Your message">
         ${SR ? `<button type="button" class="chat-mic" aria-label="Speak" aria-pressed="false">${IC.mic}</button>` : ""}
         <button type="submit" class="chat-send" aria-label="Send">${CHAT_IC.send}</button></form>
     </section>`;
   document.body.appendChild(root);
   const fab = $(".chat-fab", root), panel = $(".chat-panel", root), log = $(".chat-log", root), info = $(".chat-info", root), infoBtn = $(".chat-i", root), input = $(".chat-in", root), mic = $(".chat-mic", root);
-  const say = (who, text, cls = "", link) => {
+  /* the chat is kept for the visit (all pages, and a reload): what was said, what the helper was told, whether it was open */
+  const keep = (() => { try { return JSON.parse(sessionStorage.getItem("saathi") || "null"); } catch { return null; } })() || {};
+  const mem = { open: !!keep.open, hist: keep.hist || [], log: keep.log || [], chips: keep.chips || null };
+  const save = () => { try { sessionStorage.setItem("saathi", JSON.stringify({ ...mem, hist: mem.hist.slice(-8), log: mem.log.slice(-40) })); } catch {} };
+  hist.push(...mem.hist);
+  const scrollEnd = () => { log.scrollTop = log.scrollHeight; };
+  const add = (who, text, cls = "", link) => {
     const d = document.createElement("div"); d.className = `chat-msg ${who} ${cls}`; d.textContent = text;
-    if (link) { const a = document.createElement("a"); a.href = link.href; a.className = "chat-link"; a.textContent = link.text; d.appendChild(a); if (narrow()) a.addEventListener("click", () => toggle(false)); }
-    log.appendChild(d); log.scrollTop = log.scrollHeight; return d;
+    if (link) { const a = document.createElement("a"); a.href = link.href; a.className = "chat-link"; a.textContent = link.text; d.appendChild(a); }
+    log.appendChild(d); scrollEnd(); return d;
   };
-  const chips = () => {                                    // what can be asked, one tap away
+  const say = (who, text, cls = "", link) => {
+    const d = add(who, text, cls, link);
+    if (cls !== "wait") { mem.log.push({ who, text, cls, link }); save(); }
+    return d;
+  };
+  const chips = (list) => {                                // what can be asked next, one tap away
     $$(".chat-chips", log).forEach((c) => c.remove());
+    mem.chips = list && list.length ? list : null; save();
+    if (!mem.chips) return;
     const d = document.createElement("div"); d.className = "chat-chips";
-    SAA_TRY.forEach((q) => { const b = document.createElement("button"); b.type = "button"; b.textContent = q; b.onclick = () => send(q); d.appendChild(b); });
-    log.appendChild(d); log.scrollTop = log.scrollHeight;
+    mem.chips.forEach((q) => { const b = document.createElement("button"); b.type = "button"; b.textContent = q.t; b.onclick = () => send(q.t, q.r); d.appendChild(b); });
+    log.appendChild(d); scrollEnd();
   };
-  const toggle = (open) => {
-    panel.hidden = !open; fab.setAttribute("aria-expanded", open); fab.classList.toggle("on", open);
-    if (open) { if (!log.children.length) { say("bot", "Namaste! I'm Saathi. Tell me where you're going, in Hindi or English."); chips(); } input.focus(); }
+  const follow = (lang, not) => SAA_FOLLOW.filter((f) => f.k !== not).map((f) => pick(f[lang], { intent: "this_trip", lang, ask: f.k, reply: "" })).slice(0, 4);
+  const toggle = (open, focus = true) => {
+    panel.hidden = !open; root.classList.toggle("open", open); fab.setAttribute("aria-expanded", open); fab.classList.toggle("on", open);
+    mem.open = open; save();
+    if (open) {
+      if (!log.children.length) { say("bot", "Namaste! I'm Saathi. Tell me where you're going, in Hindi or English."); chips(SAA_TRY); }
+      scrollEnd(); if (focus && !narrow()) input.focus();          // on a phone the keyboard would cover the answers
+    }
   };
+  mem.log.forEach((m) => add(m.who, m.text, m.cls, m.link));
+  if (mem.chips) chips(mem.chips);
+  if (mem.open) toggle(true, false);
   infoBtn.onclick = () => {                               // what can be asked
     info.hidden = !info.hidden; log.hidden = !info.hidden; infoBtn.setAttribute("aria-expanded", !info.hidden); infoBtn.classList.toggle("on", !info.hidden);
-    if (!info.hidden) info.focus(); else input.focus();
+    if (!info.hidden) info.focus(); else if (!narrow()) input.focus();
+  };
+  $(".chat-new", root).onclick = () => {                  // start over
+    mem.hist = []; mem.log = []; mem.chips = null; hist.length = 0; log.textContent = ""; save();
+    infoBtn.onclick(); toggle(true);
   };
   fab.onclick = () => toggle(panel.hidden);
   $(".chat-x", root).onclick = () => { toggle(false); fab.focus(); };
   root.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { toggle(false); fab.focus(); } });
   let busy = false;
-  const send = async (text) => {
+  const toTrip = (el) => el?.scrollIntoView({ behavior: "smooth", block: narrow() ? "start" : "center" });      // the panel covers the lower half on a phone
+  const send = async (text, sorted) => {
     text = text.trim();
     if (!text || busy) return;
-    busy = true; input.value = ""; say("me", text); hist.push({ role: "user", content: text });
-    const wait = say("bot", "…", "wait");
+    busy = true; input.value = ""; chips(null); say("me", text); hist.push({ role: "user", content: text });
+    const wait = add("bot", "…", "wait");
     try {
-      const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: hist }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.detail || "The assistant couldn't answer just now. Try again.");
+      let j = sorted;
+      if (!j) {
+        const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: hist.slice(-8) }) });
+        j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.detail || "The assistant couldn't answer just now. Try again.");
+      }
       wait.remove();
-      const reply = j.reply || "…", T = SAA[j.lang === "hi" ? "hi" : "en"];
-      say("bot", reply);
-      hist.push({ role: "assistant", content: reply });
-      $$(".chat-chips", log).forEach((c) => c.remove());
-      if (j.intent === "help" || j.intent === "other") chips();
+      const lang = j.lang === "hi" ? "hi" : "en", T = SAA[lang];
+      const reply = j.reply || "…";
+      if (j.intent !== "this_trip") say("bot", reply);              // "looking at your trip…" adds nothing before the answer
+      hist.push({ role: "assistant", content: reply }); mem.hist = hist; save();
       const show = (a) => a && say("bot", a.text, "", a.href ? { href: a.href, text: a.link } : null);
-      if (j.page) {                                                                      // open a part of the app
-        location.hash = SAA_PAGES[j.page] || "#/"; if (narrow()) toggle(false);
-      } else if (j.place) {                                                              // the next trains at a station
+      let next = null;                                                                   // the questions offered after this answer
+      if (j.intent === "help" || j.intent === "other") next = SAA_TRY;
+      else if (j.page) location.hash = SAA_PAGES[j.page] || "#/";                        // open a part of the app
+      else if (j.place) {                                                                // the next trains at a station
         const [s] = await api(`/api/metro/stations?q=${enc(j.place)}&limit=1`).catch(() => []);
         if (!s) say("bot", T.nostation);
         else {
-          location.hash = `#/station/${enc(s.key)}`; if (narrow()) toggle(false);
+          location.hash = `#/station/${enc(s.key)}`;
           const b = await api(`/api/metro/board/${enc(s.key)}`).catch(() => null);
           const rows = (b?.trains || []).filter((x) => x.next.length).sort((x, y) => x.next[0] - y.next[0]).slice(0, 3).map((x) => T.row(x.towards, Math.ceil(x.next[0] / 60)));
           say("bot", rows.length ? T.trains(s.name, rows.join(", ")) : T.nomore(s.name));
         }
       } else if (j.trip) {                                                               // fill the trip in, then answer from its trips
-        if (narrow()) toggle(false);                    // on a phone the panel would cover the trips
         const before = lastPlan;
         if (await applyTrip(j.trip)) {
           const p = await waitPlan(before);
-          if (p && j.ask !== "none") show(tripAnswer(j.ask, p, p.options[0], j.lang === "hi" ? "hi" : "en"));
-          if (p?.options?.length) $(".opt")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          if (p && j.ask !== "none") show(tripAnswer(j.ask, p, p.options[0], lang));
+          if (p?.options?.length) { toTrip($(".opt")); next = follow(lang, j.ask); }
         }
       } else if (j.intent === "this_trip") {                                             // about the trip already on screen
         const p = lastPlan, o = p?.options?.[Math.max(0, tripShown)];
         if (!o) say("bot", T.notrip);
-        else {
-          show(tripAnswer(j.ask, p, o, j.lang === "hi" ? "hi" : "en"));
-          if (narrow()) toggle(false);
-          $$(".opt")[Math.max(0, tripShown)]?.scrollIntoView({ behavior: "smooth", block: "center" });
-        }
+        else { show(tripAnswer(j.ask, p, o, lang)); toTrip($$(".opt")[Math.max(0, tripShown)]); next = follow(lang, j.ask); }
       }
+      chips(next);
     } catch (e) {
       wait.remove(); hist.pop(); say("bot", e instanceof TypeError ? "You are offline. Check your connection and try again." : e.message, "err");
     }
     busy = false;
+    if (!narrow()) input.focus();
   };
   $(".chat-form", root).onsubmit = (e) => { e.preventDefault(); send(input.value); };
   if (mic) mic.onclick = () => {

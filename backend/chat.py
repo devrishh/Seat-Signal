@@ -144,6 +144,7 @@ class Chat:
         self.key, self.on = key, bool(key)
         self.hits: dict[str, deque] = defaultdict(deque)
         self.all: deque = deque()
+        self.seen: dict[str, dict] = {}
         self.lock = threading.Lock()
 
     def allow(self, who: str) -> bool:
@@ -168,6 +169,9 @@ class Chat:
         msgs = clean(messages)
         if not msgs:
             raise ValueError("Say something first.")
+        key = json.dumps(msgs, ensure_ascii=False) if len(msgs) == 1 else None      # the same lone message always sorts the same way
+        if key and key in self.seen:
+            return self.seen[key]
         body = json.dumps(dict(
             systemInstruction=dict(parts=[dict(text=SYSTEM)]), contents=msgs,
             generationConfig=dict(temperature=0, maxOutputTokens=MAX_OUT, responseMimeType="application/json", responseSchema=SCHEMA,
@@ -181,7 +185,12 @@ class Chat:
         finally:
             LIVE_CALLS.release()
         text = resp["candidates"][0]["content"]["parts"][0]["text"]
-        return answer(json.loads(text))
+        out = answer(json.loads(text))
+        if key:
+            if len(self.seen) >= 300:
+                self.seen.pop(next(iter(self.seen)))
+            self.seen[key] = out
+        return out
 
 
 if __name__ == "__main__":
