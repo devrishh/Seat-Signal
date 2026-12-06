@@ -1740,3 +1740,14 @@ input.cs-range::-moz-range-progress { background: transparent; }
   .chat-panel { left: 8px; right: 8px; width: auto; bottom: calc(68px + env(safe-area-inset-bottom)); height: min(46dvh, 400px); }
 }
 .chat-hint { margin: 0; padding: 6px 16px 0; font-size: 12px; line-height: 16px; color: var(--muted); }
+
+/* Crowding map: heatmap, load chart, most crowded list, downloads */
+.heat-wrap { margin-top: var(--sm); }
+.heat-wrap canvas { display: block; width: 100%; border-radius: var(--r-sm, 8px); cursor: pointer; touch-action: manipulation; }
+.load-chart-svg { display: block; width: 100%; height: 130px; margin-top: var(--sm); }
+.load-chart-svg rect:hover { opacity: .8; }
+.top-row .row-main { line-height: 1.35; }
+.btn-link { background: none; border: 0; padding: var(--md) 0 0; color: var(--accent, inherit); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; min-height: 44px; }
+.load-dl-row { display: flex; gap: var(--md); flex-wrap: wrap; }
+.load-dl { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--md); border: 1px solid var(--line-strong); border-radius: 999px; color: inherit; font-weight: 600; text-decoration: none; }
+.load-dl:hover, .load-dl:focus-visible { border-color: var(--ink); }

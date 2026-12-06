@@ -2471,6 +2471,56 @@ function linePick(pick) {
     thumb.animate([{ ...at(x0, w0), easing: "cubic-bezier(0.5, 0, 0.75, 0)" }, { ...mid, easing: "cubic-bezier(0.23, 1, 0.32, 1)" }, at(x1, w1)], { duration: 460 }).onfinish = go;
   });
 }
+/* ---------- Crowding map extras: heatmap, load chart, most crowded list ---------- */
+let heatRedraw = null;                                          // the open page's heatmap; repainted when the theme changes
+document.addEventListener("ss-theme", () => heatRedraw?.());
+const busiestCell = (D) => {                                    // by load, not index: the index is capped at 100
+  let b = null;
+  D.index.forEach((row, t) => row.forEach((v, k) => { if (v != null && D.load[t][k] > 0 && (!b || D.load[t][k] > b.x)) b = { t, k, x: D.load[t][k] }; }));
+  return b;
+};
+/* Stretches down, half hours across; each cell is coloured by the same four levels as the map. */
+function drawHeat(cv, D, at) {
+  const rows = D.stops.length - 1, cols = D.times.length, W = cv.parentElement.clientWidth || 320, H = Math.max(120, Math.min(240, rows * 5)), r = devicePixelRatio || 1;
+  cv.width = Math.round(W * r); cv.height = Math.round(H * r); cv.style.height = `${H}px`;
+  const g = cv.getContext("2d"), cw = W / cols, ch = H / rows;
+  g.setTransform(r, 0, 0, r, 0, 0);
+  D.index.forEach((row, t) => row.forEach((v, k) => { g.fillStyle = css(v == null ? "--line" : FILL[level(v)]); g.fillRect(t * cw, k * ch, Math.ceil(cw), Math.ceil(ch)); }));
+  g.fillStyle = css("--ink") || "#000";                        // the time on the slider
+  g.fillRect(at * cw + cw / 2 - 1, 0, 2, H);
+}
+const barNote = (D, i, k, est) => D.mode === "metro" ? `About ${inr(Math.round(D.load[i][k] / 10) * 10)} people on each train.`
+  : est ? (D.pct_capacity[i][k] > 200 ? "Over 200% of a full bus, an estimate: the sample is too thin for a number." : `About ${Math.round(D.per_bus[i][k])} people per bus, an estimate. Range ${Math.round(D.per_bus_low[i][k])} to ${Math.round(D.per_bus_high[i][k])}.`)
+  : `About ${Math.round(D.load[i][k])} e-ticket riders in the half hour.`;
+/* Load along the line at one time: people per train (metro), estimated people per bus (bus, when we can), else e-ticket riders. */
+function loadChart(D, i) {
+  const est = D.mode === "bus" && D.per_bus && D.per_bus[i].some((x) => x != null);
+  const vals = est ? D.per_bus[i] : D.load[i], cap = D.capacity, n = vals.length, W = 600, H = 130, bw = W / n;
+  const lim = cap && (est || D.mode === "metro") ? cap * 2 : Infinity;      // a bar never needs to be taller than twice a full vehicle
+  const top = Math.max(1, ...vals.filter((x) => x != null).map((x) => Math.min(x, lim)), cap && (est || D.mode === "metro") ? cap * 1.05 : 0);
+  const bars = vals.map((v, k) => v == null ? "" : `<rect x="${(k * bw + 0.5).toFixed(1)}" y="${(H - (Math.min(v, lim) / top) * H).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${((Math.min(v, lim) / top) * H).toFixed(1)}" style="fill:${est && D.level_cap[i][k] ? `var(${FILL[D.level_cap[i][k]]})` : fillOf(D.index[i][k])}"><title>${esc(D.stops[k])} to ${esc(D.stops[k + 1])}. ${barNote(D, i, k, est)}</title></rect>`).join("");
+  const line = cap && (est || D.mode === "metro") ? `<line x1="0" x2="${W}" y1="${(H - (cap / top) * H).toFixed(1)}" y2="${(H - (cap / top) * H).toFixed(1)}" stroke="var(--ink)" stroke-dasharray="4 4" stroke-width="1" />` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${D.mode === "metro" ? "People per train" : est ? "Estimated people per bus" : "E-ticket riders"} along the line" class="load-chart-svg" preserveAspectRatio="none">${bars}${line}</svg>
+    <p class="t-caption muted">${est ? `Estimate. The dashed line is a full bus, ${cap} people. Bars are coloured by how full that is; the map and heatmap use the crowd index.` : D.mode === "metro" ? "The dashed line is a full train." : "E-ticket riders are a sample, not everyone on the bus."}</p>`;
+}
+const pctOf = (p) => p > 200 ? "over 200" : p;                // past 200% a bus estimate says "the sample is thin", not a number to quote
+const topRow = (e, mode, go) => {
+  const word = mode === "bus" ? e.level_cap : e.level, nm = mode === "bus" ? e.number : e.route_or_line[0] + e.route_or_line.slice(1).toLowerCase();
+  const at = e.half_hour_start;
+  return `<a class="row top-row" href="${go({ id: e.route_or_line, ...(mode === "metro" ? { dir: e.dir } : {}), at })}" style="text-decoration:none;color:inherit"><span class="row-main"><b>${esc(nm)}</b> ${esc(e.from_stop)} to ${esc(e.to_stop)}<br><span class="t-caption muted">${clock(+at.slice(0, 2) * 60 + +at.slice(3))}${word ? ` · ${word}` : ""}${e.pct_capacity != null ? ` · ${pctOf(e.pct_capacity)}% of capacity${mode === "bus" ? ", estimate" : ""}` : ""}</span></span>${chev}</a>`;
+};
+async function topList(el, mode, go) {
+  try {
+    const all = await api(`/api/top?mode=${mode}&day=${state.day}&n=20`);
+    let n = 10;
+    const draw = () => {
+      el.innerHTML = `${all.slice(0, n).map((e) => topRow(e, mode, go)).join("")}${all.length > n ? `<button type="button" class="btn-link" id="top-more">Show more</button>` : ""}`;
+      $("#top-more")?.addEventListener("click", () => { n = 20; draw(); });
+    };
+    all.length ? draw() : (el.innerHTML = `<div class="empty-hint">Nothing to show for this day.</div>`);
+  } catch (e) { el.innerHTML = `<div class="empty-hint">Couldn't load this list.</div>`; }
+}
+
 async function pageLoad(params) {
   const mode = params.get("mode") === "metro" ? "metro" : "bus";
   const go = (o) => `#/load?${new URLSearchParams(mode === "metro" ? { mode, ...o } : o)}`;
@@ -2480,7 +2530,7 @@ async function pageLoad(params) {
     ${modeSwitch(mode)}<div id="load-pick">${keep ? keep.html : ""}</div><div id="load-body">${loading}</div></div>`;
   wireModeSwitch("#/load");
   try {
-    const [D, lines] = await Promise.all([api(`/api/load?mode=${mode}&id=${enc(params.get("id") || "")}&dir=${enc(params.get("dir") || 0)}&${q()}`),
+    const [D, lines] = await Promise.all([api(`/api/load?mode=${mode}&id=${enc(params.get("id") || "")}&dir=${enc(params.get("dir") || 0)}&time=${enc(params.get("at") || hhmm(state.minute))}&day=${state.day}`),
       mode === "metro" ? api(`/api/metro/lines?${q()}`) : null]);
     if (mode === "bus") {
       $("#load-pick").innerHTML = `<label class="field"><span class="t-small-strong">Route number</span><span class="input">${IC.search}<input id="load-q" placeholder="For example, 717A, 8 or 534" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" /></span></label><div class="card rows" id="load-list" hidden></div>`;
@@ -2501,6 +2551,7 @@ async function pageLoad(params) {
     }
     const head = mode === "metro" ? `<i class="lp-bar" style="--lc:${D.color}"></i><b>${esc(lineFull(D))}</b>` : `${plate(D.route)}<b>${esc(D.stops[0])} to ${esc(D.stops.at(-1))}</b>`;
     $("#load-body").innerHTML = `<div class="card chart-card">
+        ${mode === "metro" ? `<p class="t-small muted">Airport Express and Aqua Line aren't in the gate data, so they have no crowding estimate.</p>` : ""}
         <p class="load-head t-body">${head}</p>
         ${mode === "metro" && !D.crowding ? notice("info", "Timetable only", "This line isn't in DMRC's station entry and exit data, so we can show its stations and trains but not how full they are.", IC.info) : ""}
         <div class="map-head"><h2 class="t-heading">Crowding at <span id="load-at"></span></h2></div>
@@ -2510,6 +2561,20 @@ async function pageLoad(params) {
         <div class="axis t-caption"><span>5 am</span><span>9 am</span><span>1 pm</span><span>5 pm</span><span>9 pm</span></div>
         <p class="t-small load-sum" id="load-sum"></p>
         ${mapKey()}</div>
+      <div class="card chart-card"><h2 class="t-heading">Crowding through the day</h2>
+        <p class="t-small" id="heat-sum"></p>
+        <div class="heat-wrap"><canvas id="load-heat" role="img" aria-label="Crowding by stretch and time of day. Use the time slider to move through the day."></canvas></div>
+        <div class="axis t-caption"><span>5 am</span><span>9 am</span><span>1 pm</span><span>5 pm</span><span>9 pm</span></div>
+        <p class="t-caption muted">Each column is a half hour. Each row is a stretch, from the first stop at the top to the last stop at the bottom. Colours show the crowd index, as on the map. Tap a column to move the slider.</p>
+        ${mapKey()}</div>
+      <div class="card chart-card"><h2 class="t-heading">${mode === "bus" ? "People on a bus along the route" : "People on a train along the line"}</h2>
+        <p class="t-small muted" id="chart-time"></p><div id="load-chart"></div></div>
+      <div class="card chart-card"><h2 class="t-heading">Most crowded stretches</h2>
+        <p class="t-small muted">The busiest stretch and time of each ${mode === "bus" ? "route" : "line"}, busiest first.</p>
+        <div class="rows" id="load-top">${loading}</div></div>
+      <div class="card chart-card"><h2 class="t-heading">Download the numbers</h2>
+        <p class="t-small muted">Every stretch and half hour, as a CSV file you can open in a spreadsheet.</p>
+        <p class="load-dl-row"><a class="load-dl" href="/api/load.csv?mode=${mode}&id=${enc(D.id)}&day=${state.day}" download>${mode === "bus" ? "Download this route as CSV" : "Download this line as CSV"}</a>${mode === "metro" ? ` <a class="load-dl" href="/api/load.csv?mode=metro&day=${state.day}" download>Download all metro lines as CSV</a>` : ""}</p></div>
       <div class="card chart-card"><h2 class="t-heading">${mode === "metro" ? "Stations on the line" : "Bus stops on the route"}</h2>
         <p class="t-small muted">Each stop is coloured by how full the bus or train is to the next one at the time shown.</p>
         ${stopsList(D.stops, D.index[D.now], D.keys, "load-stops")}</div>
@@ -2537,11 +2602,29 @@ async function pageLoad(params) {
       at.textContent = clock(D.times[i]);
       slider.style.setProperty("--p", `${(100 * i) / (D.times.length - 1)}%`);
       slider.setAttribute("aria-valuetext", clock(D.times[i]));
+      const pb = mode === "bus" && D.per_bus ? D.per_bus[i][k] : null;
       sum.innerHTML = k < 0 ? "Not running at this time." : `<span>Busiest stretch at ${clock(D.times[i])}</span><br>${stretchText(D.stops[k], D.stops[k + 1], v[k])}<br><span>${mode === "metro"
-        ? `About ${inr(Math.round(x / 10) * 10)} people on each train.` : `About ${Math.round(x)} e-ticket riders on this stretch in the half hour.`}</span>`;
+        ? `About ${inr(Math.round(x / 10) * 10)} people on each train.` : `About ${Math.round(x)} e-ticket riders on this stretch in the half hour.`}</span>${mode === "metro" && D.capacity
+        ? `<br><span class="muted">${Math.round((x / D.capacity) * 100)}% of train capacity.</span>`
+        : mode === "bus" ? (pb != null ? (D.pct_capacity[i][k] > 200 ? `<br><span>Over 200% of a bus's capacity, an estimate. The sample on this stretch is too thin for a number of people.</span>`
+            : `<br><span>About ${Math.round(pb)} people per bus (${D.pct_capacity[i][k]}% of capacity), an estimate.</span><br><span class="muted">Estimate range: ${Math.round(D.per_bus_low[i][k])} to ${Math.round(D.per_bus_high[i][k])} people per bus.</span>`)
+          : `<br><span class="muted">Not enough bus data for a capacity estimate.</span>`) : ""}`;
+      if (heat) drawHeat(heat, D, i);
+      $("#load-chart").innerHTML = loadChart(D, i);
+      $("#chart-time").textContent = `At ${clock(D.times[i])}.`;
+    };
+    const heat = $("#load-heat"), hb = busiestCell(D);
+    $("#heat-sum").textContent = hb ? `Busiest at ${clock(D.times[hb.t])} between ${D.stops[hb.k]} and ${D.stops[hb.k + 1]}.` : "No crowding data for this route.";
+    heatRedraw = () => { if (heat.isConnected) drawHeat(heat, D, +slider.value); };
+    heat.onclick = (e) => {
+      const b = heat.getBoundingClientRect(), t = Math.max(0, Math.min(D.times.length - 1, Math.floor(((e.clientX - b.left) / b.width) * D.times.length)));
+      const k = Math.max(0, Math.min(D.stops.length - 2, Math.floor(((e.clientY - b.top) / b.height) * (D.stops.length - 1))));
+      slider.value = t; show(t);
+      ride?.highlight(k, true); setTimeout(() => ride?.highlight(k, false), 1800);
     };
     slider.oninput = () => show(+slider.value);
     show(D.now);
+    topList($("#load-top"), mode, go);
   } catch (e) { $("#load-body").innerHTML = errorBox(e.message); }
 }
 
@@ -3292,6 +3375,7 @@ const THEME_KEY = "ss-theme", sysDark = matchMedia("(prefers-color-scheme: dark)
 function paintTheme(t) {
   const root = document.documentElement;
   root.dataset.theme = t;
+  document.dispatchEvent(new Event("ss-theme"));
   $('meta[name="theme-color"]')?.setAttribute("content", t === "dark" ? "#0E131A" : "#FFFFFF");
   const b = $("#theme-btn");
   if (b) { b.setAttribute("aria-pressed", t === "dark"); b.setAttribute("aria-label", t === "dark" ? "Switch to day mode" : "Switch to night mode"); b.title = b.getAttribute("aria-label"); }

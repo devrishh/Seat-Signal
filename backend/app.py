@@ -23,9 +23,11 @@ import numpy as np
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import occupancy as OCC
+from . import loadexport as LX
 from .chat import Chat
 from .eta import EtaCalc
 from .metro import Metro
@@ -67,6 +69,13 @@ ETA = EtaCalc(ROOT)         # Transport Stack ETA Calculator: a second opinion o
 TRAFFIC = Traffic(ROOT)     # Google live traffic: today's roads against the usual for this hour
 WALK_MIN = 3              # walking between buses at a change
 DEFAULT_WAIT = 8          # routes with no timetable: a typical wait
+
+_fp = ROOT / "data" / "frequency.npz"                  # buses per half hour from the October GPS (pipeline/build_frequency.py)
+FREQ: dict = {}
+if _fp.exists():
+    _z = np.load(_fp)
+    FREQ = {str(i): b for i, b in zip(_z["ids"], _z["buses"])}
+SHARE = OCC.share(M["meta"]["daily_totals"], M["meta"]["holidays"])      # e-tickets as a share of all riders: an assumption (backend/occupancy.py)
 
 
 def wait_at(rid: str, i: int, minute: float):
@@ -139,6 +148,17 @@ def parse_time(t: str | None) -> int:
 def default_day() -> str:
     d = datetime.now(IST).weekday()
     return "sunday" if d == 6 else "saturday" if d == 5 else "weekday"
+
+
+def normalize_day(day: str | None) -> str:
+    """weekday, saturday or sunday; "holiday" is a Sunday; nothing given means today's kind of day; anything else is a 400."""
+    if not day:
+        return default_day()
+    day = day.lower()
+    day = "sunday" if day == "holiday" else day
+    if day not in DAY:
+        raise HTTPException(400, "day must be weekday, saturday, sunday or holiday")
+    return day
 
 
 def is_now(minute: int, d: int) -> bool:
@@ -1689,12 +1709,63 @@ def route(rid: str, time: str | None = None, day: str | None = None):
                 live=live_buses_on(rid) if LIVE.on and is_now(minute, d) else None)
 
 
+@app.get("/api/load.csv")
+def load_csv(mode: str = "bus", id: str | None = None, day: str | None = None):
+    """The load estimates as CSV (PS 5: an open format). Bus: one route (id). Metro: one line (id) or every line with crowding data."""
+    if mode not in ("bus", "metro"):
+        raise HTTPException(400, "mode must be bus or metro")
+    day = normalize_day(day)
+    if mode == "bus":
+        if not id:
+            raise HTTPException(400, "Give a route id, or use pipeline/export_load.py for every route.")
+        if id not in ROUTES:
+            raise HTTPException(404, "Unknown route")
+        lines = ()
+    else:
+        _metro_on()
+        keys = [id.upper()] if id else [k for k, l in METRO.lines.items() if l["crowding"]]
+        if any(k not in METRO.lines or not METRO.lines[k]["crowding"] for k in keys):
+            raise HTTPException(404, "Unknown metro line, or no crowding data for it")
+        lines = [(k, len(METRO.lines[k]["main"])) for k in keys]
+    it = LX.rows(mode, id, day, load=load_map, level=level, full=metro_full, lines=lines)
+    name = f"seat-signal-load-{mode}-{(id or 'all').lower()}-{day}.csv"
+    return StreamingResponse(LX.csv_lines(it), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+_tp = ROOT / "data" / "top.json"                          # pipeline/build_top.py: the 100 busiest of each mode and day type
+TOP = json.loads(_tp.read_text(encoding="utf-8")) if _tp.exists() else {}
+
+
+@lru_cache(maxsize=8)
+def _top_full(mode: str, day: str) -> list:
+    _metro_on()
+    lines = [(k, len(l["main"])) for k, l in METRO.lines.items() if l["crowding"]]
+    return LX.top(mode, day, 100, load=load_map, level=level, full=metro_full, rids=list(ROUTES), lines=lines)
+
+
+@app.get("/api/top")
+def top_list(mode: str = "bus", day: str | None = None, n: int = 20):
+    """The busiest stretches and times: one entry per bus route or metro line direction, busiest first (PS 5 deliverable)."""
+    if mode not in ("bus", "metro"):
+        raise HTTPException(400, "mode must be bus or metro")
+    day = normalize_day(day)
+    return (TOP.get(f"{mode}|{day}") or _top_full(mode, day))[: max(1, min(n, 100))]
+
+
+def metro_full(key: str) -> int:
+    """A train's full capacity on this line: coaches times the full load per coach."""
+    cap = METRO.capacity
+    return cap["coaches"].get(key, 6) * cap["full_per_coach"]
+
+
 @app.get("/api/load")
 def load_map(mode: str = "bus", id: str | None = None, day: str | None = None, dir: int = 0, time: str | None = None):
     """Load by stretch and half hour (5 am to 11 pm) for one bus route direction or metro line direction.
     index: Crowd Index 0-100. load: bus = e-ticket riders on that stretch in the half hour (average day,
     a sample of riders); metro = people per train."""
-    d = DAY.get(day or default_day(), 0)
+    if mode not in ("bus", "metro"):
+        raise HTTPException(400, "mode must be bus or metro")
+    d = DAY[normalize_day(day)]
     times = list(range(300, 1380, 30))
     now = max(0, min(len(times) - 1, (parse_time(time) - 300) // 30))
     base = dict(day=next(k for k, v in DAY.items() if v == d), times=times, now=now)
@@ -1708,22 +1779,29 @@ def load_map(mode: str = "bus", id: str | None = None, day: str | None = None, d
         seq = ln["main"][dir]["stops"]
         cells = [[METRO.crowd(key, seq[k], seq[k + 1], m, d) or {} for k in range(len(seq) - 1)] for m in times]
         return dict(base, mode="metro", id=key, name=ln["name"], color=ln["color"], crowding=ln["crowding"], dir=dir,
-                    directions=[METRO.stations[s["stops"][-1]]["name"] for s in ln["main"]], unit="people per train",
+                    directions=[METRO.stations[s["stops"][-1]]["name"] for s in ln["main"]], unit="people per train", capacity=metro_full(key),
                     stops=[METRO.stations[i]["name"] for i in seq], keys=[METRO.stations[i]["key"] for i in seq],
                     colors=[[METRO.lines[l]["color"] for l in METRO.stations[i]["lines"]] for i in seq],
                     shape=dict(segments=_metro_segments(ln["main"][dir].get("path"), seq),
                                stops=[[METRO.stations[i]["lat"], METRO.stations[i]["lon"]] for i in seq]),
                     index=[[c.get("index") for c in row] for row in cells],
-                    load=[[c.get("per_train") for c in row] for row in cells])
+                    load=[[c.get("per_train") for c in row] for row in cells],
+                    trains=[[c.get("trains") for c in row] for row in cells])
     rid = id or max(ROUTES, key=lambda k: ROUTES[k]["tickets"])
     if rid not in ROUTES:
         raise HTTPException(404, "Unknown route")
     r = ROUTES[rid]
     sl = range(10, 46)
+    buses = [OCC.buses_per_half_hour(rid, d, s, FREQ, SCHED) for s in sl]
+    est = [[OCC.estimate(float(x), buses[n], SHARE) for x in r["load"][d, s]] for n, s in enumerate(sl)]
+    pick = lambda k: [[e[k] if e else None for e in row] for row in est]
     return dict(base, mode="bus", id=rid, route=route_label(rid), tickets=r["tickets"], unit="e-ticket riders per half hour",
                 stops=[STOPS[s]["name"] for s in r["stops"]], keys=list(r["stops"]), shape=TRAVEL.shape(rid, 0, len(r["stops"]) - 1),
                 index=[[round(float(x)) for x in r["crowd"][d, s]] for s in sl],
-                load=[[round(float(x), 1) for x in r["load"][d, s]] for s in sl])
+                load=[[round(float(x), 1) for x in r["load"][d, s]] for s in sl],
+                estimate=True, share=round(SHARE, 4), capacity=OCC.CAPACITY, buses=buses,      # est_* are assumptions: see docs/methods.md
+                per_bus=pick("per_bus"), pct_capacity=pick("pct_capacity"), level_cap=pick("level_cap"),
+                per_bus_low=pick("per_bus_low"), per_bus_high=pick("per_bus_high"))
 
 
 @lru_cache(maxsize=256)

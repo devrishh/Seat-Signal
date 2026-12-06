@@ -222,3 +222,20 @@ buses, charging, GTFS) into `data/feeder_plan.json` and `data/feeder_gtfs.zip`; 
 - **Limits.** Buildings stand in for homes (OpenStreetMap has no population). The width rule is
   applied from estimates where OSM has no width or lanes. The riders-reached figure assumes a
   station's riders live in proportion to the buildings around it.
+
+## 10. PS 5 checks added on 6 December
+
+Run `python pipeline/check_load.py`; `python -m pytest tests -q` asserts them.
+
+| Check | Result |
+|---|---|
+| Sanity check on the stored arrays: riders on board summed over all routes against the network total in the model (true by construction; catches a corrupted file) | largest relative gap 5.0e-08 |
+| Routes whose stored load is finite and never negative | 1,792 of 1,792 |
+| Metro hourly exits by station, predicted without the exit counts | r = 0.831, median error 28% (246 of 247 gate codes matched) |
+| Same, with the exit counts in the fit (not independent) | r = 0.989, median error 10.9% |
+| Blue Line, weekday | 9:00 heavier towards Noida Electronic City, busiest Mayur Vihar Ext to New Ashok Nagar, 1,436 people a train, index 76. 6:30 pm heavier towards Dwarka Sector 21, busiest Noida Sector 15 to New Ashok Nagar, 1,695, index 83. The direction flips. |
+| Metro path rule: quickest path against sharing near-equal paths | no change in the gate check or the busiest ten stretches (`docs/path_split_result.md`) |
+| Bus GPS days, October 2026 | 31 days, 1,652 routes. Trips a day: 64,000 to 108,000; 10 days flagged, see `docs/methods.md` section 9 |
+| Bus occupancy estimate at 9 am on a weekday | 1,053 of 1,792 routes have one. Median stretch of a route at 16% of a 70-person bus (10th to 90th percentile of routes 1% to 60%); busiest stretch of a route 49% (6% to 161%) |
+
+What the checks do not show: the bus estimate is not checked against a count of people on a bus (none exists in the data). It depends on the e-ticket share, an assumption.

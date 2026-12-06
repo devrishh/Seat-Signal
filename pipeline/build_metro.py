@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import os
 import re
 import sys
 from collections import defaultdict
@@ -61,6 +62,8 @@ SEATS_PER_COACH, FULL_PER_COACH = 50, 300      # DMRC: about 50 seated and 250 s
 # gate names the fuzzy match gets wrong
 ALIAS = {"MVPE": "Mayur Vihar Ext"}
 CHANGE_MIN = 5.0                               # penalty for changing lines, in minutes
+SPLIT_MIN = float(os.environ.get("SPLIT_MIN", 0))   # sensitivity run: share a trip between the paths that arrive within this many minutes of the quickest (0 = quickest only)
+OUT_PATH = Path(os.environ.get("METRO_OUT", ROOT / "data" / "metro.json"))
 HOURS = list(range(24))
 
 
@@ -248,9 +251,18 @@ def paths(sids, edges, walks=()):
                 if (v, l2) not in best:
                     heapq.heappush(pq, (t + dt + pen, v, l2, path + ((l2, u, v, t + pen),)))
         per = {}
+        alts = defaultdict(list)
         for (u, line), (t, path) in best.items():
             if u != s and (u not in per or t < per[u][0]):
                 per[u] = (t, path)
+            if u != s:
+                alts[u].append((t, path))
+        if SPLIT_MIN > 0:                       # every way of arriving (by a different last line) within SPLIT_MIN of the quickest, weighted exp(-extra / 2)
+            for u, lst in alts.items():
+                t0 = per[u][0]
+                near = [(t, p) for t, p in lst if t - t0 <= SPLIT_MIN]
+                w = np.array([np.exp(-(t - t0) / 2) for t, _ in near])
+                per[u] = (t0, near[0][1], [(t, p, float(x)) for (t, p), x in zip(near, w / w.sum())])
         out[s] = per
     return out
 
@@ -279,19 +291,21 @@ def main():
     ekeys = list(edges)
     eix = {e: k for k, e in enumerate(ekeys)}
     n = len(sids)
-    P_pair, P_edge, P_t0 = [], [], []
+    P_pair, P_edge, P_t0, P_w = [], [], [], []
     tt_pair = np.full(n * n, np.nan)
     for i, o in enumerate(sids):
         per = qp[o]
         for j, d in enumerate(sids):
             if d in per:
-                tt, path = per[d]
-                tt_pair[i * n + j] = tt
-                for (line, u, v, t0) in path:
-                    if line == "WALK":
-                        continue
-                    P_pair.append(i * n + j); P_edge.append(eix[(line, u, v)]); P_t0.append(t0)
-    P_pair, P_edge, P_t0 = np.array(P_pair), np.array(P_edge), np.array(P_t0)
+                tt, path = per[d][0], per[d][1]
+                options = per[d][2] if len(per[d]) > 2 else [(tt, path, 1.0)]
+                tt_pair[i * n + j] = sum(wt * t for t, _, wt in options)
+                for _, path, wt in options:
+                    for (line, u, v, t0) in path:
+                        if line == "WALK":
+                            continue
+                        P_pair.append(i * n + j); P_edge.append(eix[(line, u, v)]); P_t0.append(t0); P_w.append(wt)
+    P_pair, P_edge, P_t0, P_w = np.array(P_pair), np.array(P_edge), np.array(P_t0), np.array(P_w)
     has = np.isfinite(tt_pair)
     load = {dt: np.zeros((len(ekeys), 24)) for dt in (0, 1, 2)}
     pred_exit = {dt: np.zeros((n, 24)) for dt in (0, 1, 2)}
@@ -305,7 +319,7 @@ def main():
             cols = cols * rows.sum() / max(cols.sum(), 1)
             T = ipf(P * rows[:, None] + 1e-6, rows, cols).ravel()
             T[~has] = 0
-            w = T[P_pair]
+            w = T[P_pair] * P_w
             at = h + 0.5 + P_t0 / 60 - 0.5                 # riders entering through hour h, t0 later
             lo = np.floor(at).astype(int); fr = at - lo
             np.add.at(load[dt], (P_edge, lo % 24), w * (1 - fr))
@@ -413,7 +427,7 @@ def main():
                    od2023_vs_entries_correlation=round(r_od, 3),
                    mean_trip_minutes=round(mean_trip, 1)),
     )
-    (ROOT / "data" / "metro.json").write_text(json.dumps(out, separators=(",", ":")))
+    OUT_PATH.write_text(json.dumps(out, separators=(",", ":")))
     print(json.dumps(out["check"], indent=1)[:3000], file=sys.stderr)
 
 

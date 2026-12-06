@@ -26,6 +26,12 @@ The brief suggests a running count per bus trip, but about half the tickets have
 
 **Live buses.** From the Transport Stack GTFS-Realtime feed (about 6,100 buses), each bus is placed at its nearest stop and the next one coming is timed with the same stop-to-stop times. On 25 November, 94.6% of tickets were on routes with a live bus.
 
+**Crowding level using capacity (the brief's ask).** Metro: people per train against the train's seats and full load (coaches times the DMRC figure). Bus: an estimate, because e-tickets are a sample. We scale riders up by the share of riders who pay by e-ticket (4.0%: about 102,000 weekday e-tickets over 25.6 lakh public daily riders), divide by the buses that actually ran that half hour (GPS trips from 31 days of October, else the timetable), and compare with 70 people a bus. The app and API call it an estimate and give a range for half and double the share (about 40% lower if the true public ridership is 14.5 lakh). Details and where it fails are in `docs/methods.md` section 3a.
+
+**Which path a metro passenger took.** The quickest one: DMRC running time plus 5 minutes per change of line and the walkways between nearby stations. Sharing each trip across every way of arriving within 5 minutes made no difference to the gate check (r 0.831 either way) or to the busiest ten stretches (`docs/path_split_result.md`).
+
+**Open outputs.** `/api/load.csv` (one route or line), `pipeline/export_load.py` (everything, gzip CSV), `/api/top` (most crowded stretches), a heatmap and a load chart on the Crowding map. `docs/rebuild.md` rebuilds everything from the raw files.
+
 ## Checks against known patterns
 
 | What we checked | Result |
@@ -36,12 +42,16 @@ The brief suggests a running count per bus trip, but about half the tickets have
 | Holidays found from the data alone | 2 and 20 October |
 | Week to week, riders by route and half hour | correlation 0.88 or more between any two weeks; morning peak 3.5 to 4.0 times midday every week |
 | Stop order, independent of the tickets used to build it | 99.7% of 2.4 million tickets between two GTFS stops ride forwards |
+| Sanity check on the stored arrays (route loads summed against the network total; true by construction) | largest relative gap 5e-08; all 1,792 routes finite and never negative |
+| Metro gate check, hourly exits by station predicted without the exit counts | r = 0.83, typical error 28% (with the exit counts in the fit: 0.989, 11%, not independent) |
+| The brief's Blue Line example, weekday | 9 am heavier towards Noida Electronic City (Mayur Vihar Ext to New Ashok Nagar, 1,436 people a train); 6:30 pm heavier towards Dwarka Sector 21 (Noida Sector 15 to New Ashok Nagar, 1,695) |
 | Ride times for 6,000 real rides on 16 October, from a model built without that day | typical error 1.7 min (median ride 15 min); 80% within 5 min. The earlier speed-map method: 2.7 min, 70% |
 
 ## Assumptions
 
 - **Riders missing from the data.** The file has only ONDC e-tickets: no conductor tickets, passes, or women riding free on the Pink pass. We assume those riders follow the same pattern by route and hour, so the index compares crowding rather than counting heads.
 - **Where people get off.** We take the end stop on the ticket as where the rider leaves. People who get off a stop early or late move crowding by a stretch or two, not the shape of the day.
+- **Bus occupancy estimate.** It rests on the share of e-ticket riders (4.0%, from a public ridership figure that another source puts 40% lower) and a 70-person bus. A stretch with few e-tickets can give over 200%; the app then says so. Treat it as a ranking and an order of magnitude, not a count.
 - **Bus size.** There's no bus type in the data, so all buses count as the same size. The same load on a 9 m bus is more crowded than the index shows.
 - **A usual day.** The app shows the October average for that kind of day and half hour. Waits assume buses keep to the timetable, which real buses often don't.
 
