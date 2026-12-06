@@ -20,12 +20,13 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .chat import Chat
 from .eta import EtaCalc
 from .metro import Metro
 from .live import Live
@@ -809,11 +810,40 @@ def config(request: Request):
     """Settings the browser needs. Basemap keys travel in tile URLs, so they are public by design (and
     restricted to this site's address at Google and CARTO); they are still handed only to this site's own
     page, never to a script, another website or a plain request."""
-    h = request.headers
-    same = h.get("sec-fetch-site") == "same-origin" or (
-        not h.get("sec-fetch-site") and urlparse(h.get("origin") or h.get("referer") or "").netloc == h.get("host"))
+    same = _same_site(request)
     return dict(google_key=_google_key() if same else "", carto_key=_carto_key() if same else "",
-                live=LIVE.on, eta=ETA.on, traffic=TRAFFIC.on)
+                live=LIVE.on, eta=ETA.on, traffic=TRAFFIC.on, chat=CHAT.on)
+
+
+def _same_site(request: Request) -> bool:
+    """True when the request comes from this site's own page (not a script, another website or a plain request)."""
+    h = request.headers
+    return h.get("sec-fetch-site") == "same-origin" or (
+        not h.get("sec-fetch-site") and urlparse(h.get("origin") or h.get("referer") or "").netloc == h.get("host"))
+
+
+CHAT = Chat(_file_key("GEMINI_API_KEY", "gemini_key.txt"))     # a Gemini API key; stays here, never sent to the browser
+
+
+@app.post("/api/chat")
+def chat(request: Request, body: dict = Body(...)):
+    """Saathi: {messages: [{role, content}]} -> {reply, trip}. reply is one of our own fixed sentences; trip (start, end, mode, time,
+    day) is what the page fills in. Same-site only, small, and limited per rider and for the whole site."""
+    if int(request.headers.get("content-length") or 0) > 4000:
+        raise HTTPException(413, "That message is too long.")
+    if not _same_site(request):
+        raise HTTPException(403, "Only this site's own page can ask.")
+    if not CHAT.on:
+        raise HTTPException(503, "The assistant isn't set up yet.")
+    who = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?")
+    if not CHAT.allow(who):
+        raise HTTPException(429, "That's a lot of messages. Try again in a few minutes.")
+    try:
+        return CHAT.ask(body.get("messages"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception:                                  # the API's own error text can carry details we don't pass on
+        raise HTTPException(502, "The assistant couldn't answer just now. Try again.")
 
 
 @app.get("/api/traffic_check")
