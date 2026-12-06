@@ -17,9 +17,10 @@ from concurrent.futures import ThreadPoolExecutor, wait as _wait
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
 import numpy as np
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
@@ -93,8 +94,20 @@ MIN_ORDER_AGREE = 0.85    # below this share of tickets agreeing with the inferr
 app = FastAPI(title="Seat Signal API", version="1.0",
               description="Crowding-aware journey planning for Delhi buses, "
                           "built on October 2026 ONDC e-ticketing data.")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"], allow_headers=["*"])
+# The page and the API are one site, so no other website needs to read the API from a browser
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:8000", "http://127.0.0.1:8000"],
+                   allow_origin_regex=r"https://dtc-seat-signal[a-z0-9-]*\.vercel\.app", allow_methods=["GET"], allow_headers=["*"])
 app.add_middleware(GZipMiddleware, minimum_size=2000)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")    # the map keys are tied to our address: keep the origin in the referrer
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=(self), payment=()")
+    return resp
 
 
 # ---------------------------------------------------------------- helpers
@@ -219,7 +232,7 @@ def walk(a: str, b: str):
         (y0, x0), (y1, x1) = [tuple(float(v) for v in p.split(",")) for p in (a, b)]
     except ValueError:
         raise HTTPException(400, "a and b must be lat,lon")
-    if not all(28.38 <= y <= 28.90 and 76.80 <= x <= 77.55 for y, x in ((y0, x0), (y1, x1))):
+    if not all(28.30 <= y <= 28.95 and 76.80 <= x <= 77.60 for y, x in ((y0, x0), (y1, x1))):
         raise HTTPException(404, "No walking route outside Delhi")
     if np.hypot(y1 - y0, (x1 - x0) * np.cos(np.radians(y0))) * 111195 > 3000:
         raise HTTPException(400, "Too far to walk")
@@ -279,7 +292,7 @@ def live_bus(rid: str, plate: str):
     stops = []
     for k, s in enumerate(r["stops"]):
         e = None if at is None or k < at else max(0.0, times[k - at] - age / 60)     # it has moved on since it was seen
-        stops.append(dict(name=STOPS[s]["name"], key=s, eta=None if e is None else round(e),
+        stops.append(dict(name=STOPS[s]["name"], key=s, eta=None if e is None else round(e), sec=None if e is None else round(e * 60),
                           time=None if e is None else ampm(int(minute + e))))
     return dict(route=route_label(rid), plate=plate, at=at, behind=behind, age=age, lat=round(b["lat"], 5),
                 lon=round(b["lon"], 5), heading=bus_heading(rid, b), stops=stops,
@@ -792,10 +805,15 @@ def chrome_devtools_probe():
 
 
 @app.get("/api/config")
-def config():
-    """Settings the browser needs. Basemap keys travel in tile URLs, so they are public by design;
-    restrict them to your site's address (CARTO dashboard, Google Cloud console)."""
-    return dict(google_key=_google_key(), carto_key=_carto_key(), live=LIVE.on, eta=ETA.on, traffic=TRAFFIC.on)
+def config(request: Request):
+    """Settings the browser needs. Basemap keys travel in tile URLs, so they are public by design (and
+    restricted to this site's address at Google and CARTO); they are still handed only to this site's own
+    page, never to a script, another website or a plain request."""
+    h = request.headers
+    same = h.get("sec-fetch-site") == "same-origin" or (
+        not h.get("sec-fetch-site") and urlparse(h.get("origin") or h.get("referer") or "").netloc == h.get("host"))
+    return dict(google_key=_google_key() if same else "", carto_key=_carto_key() if same else "",
+                live=LIVE.on, eta=ETA.on, traffic=TRAFFIC.on)
 
 
 @app.get("/api/traffic_check")
@@ -1474,10 +1492,13 @@ def _metro_segments(path, seq):
 
 
 @app.get("/api/metro/stations")
-def metro_stations(q: str = "", limit: int = 8):
+def metro_stations(q: str = "", limit: int = 8, lat: float | None = None, lon: float | None = None):
     _metro_on()
+    limit = max(1, min(limit, 50))
     if q.strip():
         return METRO.search(q, limit)
+    if lat is not None and lon is not None:         # no text: the stations around a point
+        return [METRO.brief(s) for s, _ in METRO.near(lat, lon, 10, limit)]
     top = sorted(METRO.stations.values(), key=lambda s: -s["volume"])[:limit]
     return [METRO.brief(s) for s in top]
 
@@ -1715,11 +1736,19 @@ def stop(key: str, time: str | None = None, day: str | None = None):
         col = r["crowd"][d, :, seg]
         now = float(col[slot])
         rows.append(dict(route_label(rid), crowd=round(now), level=level(now), tickets=r["tickets"],
-                         stops_left=len(r["stops"]) - 1 - i, terminus=i == len(r["stops"]) - 1))
+                         stops_left=len(r["stops"]) - 1 - i, terminus=i == len(r["stops"]) - 1, _i=i))
         if not r["low_data"]:
             prof += col
             n += 1
     rows.sort(key=lambda x: (x["terminus"], -x["tickets"]))
+    if LIVE.on and time is None:                  # the nearest live bus coming to this stop on each route, and about when it gets here
+        _n = datetime.now(IST)
+        _min, _d = _n.hour * 60 + _n.minute, 2 if _n.weekday() == 6 else 1 if _n.weekday() == 5 else 0
+        for x in rows[:30]:
+            if not x["terminus"] and (nb := live_next(x["id"], x["_i"], _min, _d)):
+                x["live"] = dict(eta=max(0, nb["eta"] - nb["age"] // 60), away=nb["stops_away"], age=nb["age"])
+    for x in rows:
+        x.pop("_i")
     prof = prof / max(n, 1)
     day_slots = range(12, 44)
     best = min(day_slots, key=lambda s: prof[s])

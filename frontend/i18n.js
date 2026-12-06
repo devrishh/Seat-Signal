@@ -54,7 +54,7 @@
     "See the stop": "स्टॉप देखें",
     "Close": "बंद करें",
     "Loading this bus…": "यह बस लोड हो रही है…", "This bus is no longer in the live feed.": "यह बस अब लाइव फ़ीड में नहीं है।",
-    "Route": "रूट", "Schedule": "समय-सारणी", "Here now": "अभी यहाँ", "Expected times, from the usual ride times now": "अनुमानित समय, अभी के आम सफ़र-समय से",
+    "Live buses coming": "आती हुई लाइव बसें", "Route": "रूट", "Schedule": "समय-सारणी", "Here now": "अभी यहाँ", "Expected times, from the usual ride times now": "अनुमानित समय, अभी के आम सफ़र-समय से",
     "We can't place this bus on its route right now.": "अभी पता नहीं चल रहा कि यह बस अपने रूट पर कहाँ है।",
     "Street view could not load. Check your connection and try again.": "स्ट्रीट व्यू लोड नहीं हुआ। अपना कनेक्शन जाँचें और फिर कोशिश करें।",
     "Heavy traffic right now.": "अभी भारी ट्रैफ़िक है।",

@@ -27,6 +27,22 @@ MISPLACED = (("Mundka Industrial Area (M.I.A)", "Mundka", "Ghevra Metro station"
 # DMRC interchanges by walkway between stations further apart than WALK_LINK_KM (the only two among
 # all stations of different lines within 1.5 km; the rest are separate stations, so stay unlinked)
 INTERCHANGES = (("Punjabi Bagh", "Punjabi Bagh West"), ("Dhaula Kuan", "Durgabai Deshmukh South Campus"))
+# The places people name a station by (a town or a nearby landmark), searched along with its own name
+AKA = {"Raja Nahar Singh": "Ballabgarh Faridabad", "Escorts Mujesar": "Faridabad Mujesar", "Old Faridabad": "Faridabad",
+       "NHPC Chowk": "Faridabad", "Neelam Chowk Ajronda": "Faridabad Ajronda", "Bata Chowk": "Faridabad",
+       "Sant Surdas (Sihi)": "Faridabad Sihi", "Sarai": "Faridabad", "Badarpur Border": "Badarpur Faridabad",
+       "Mohan Estate": "Faridabad", "Huda City Centre": "Gurugram Gurgaon", "Sikanderpur": "Gurugram Gurgaon",
+       "Sikanderpur (Rapid Metro)": "Gurugram Gurgaon", "IFFCO Chowk": "Gurugram Gurgaon", "MG Road": "Gurugram Gurgaon",
+       "Gurudronacharya": "Gurugram Gurgaon Guru Dronacharya", "Brigadier Hoshiyar Singh": "Bahadurgarh",
+       "Bahadurgarh City": "Bahadurgarh", "Tikri Border": "Bahadurgarh", "Tikri Kalan": "Bahadurgarh",
+       "Shaheed Sthal (New Bus Adda)": "Ghaziabad", "Hindon River": "Ghaziabad", "Arthala": "Ghaziabad",
+       "Mohan Nagar": "Ghaziabad", "Shyam Park": "Ghaziabad", "Major Mohit Sharma Rajender Nagar": "Ghaziabad",
+       "Raj Bagh": "Ghaziabad", "Dilshad Garden": "Ghaziabad", "Kaushambi": "Ghaziabad", "Vaishali": "Ghaziabad",
+       "Pari Chowk": "Greater Noida", "Alpha 1": "Greater Noida", "Delta 1": "Greater Noida", "GNIDA Office": "Greater Noida",
+       "Depot Station": "Greater Noida", "Knowledge Park": "Greater Noida", "Delhi Aerocity": "airport",
+       "IGI Airport": "airport", "Terminal 1- IGI Airport": "airport", "New Delhi": "railway station",
+       "Sarai Kale Khan - Nizamuddin": "Nizamuddin railway station", "Anand Vihar": "railway station ISBT",
+       "Kashmere Gate": "ISBT", "Delhi Cantt.": "cantonment"}
 WALK_CHANGE = 3.0                                 # minutes to walk between platforms when changing lines
 
 
@@ -105,7 +121,10 @@ class Metro:
             self.adj.setdefault(a, []).append((b, line, e))
         for s in self.stations.values():
             s["key"] = f"m{s['id']}"
+            if s["name"] == "Raja Nahar Singh":
+                s["name"] = "Raja Nahar Singh (Ballabgarh)"     # DMRC's own name for it
             s["_n"] = _norm(s["name"])
+            s["_a"] = _norm(AKA.get(s["name"].replace(" (Ballabgarh)", ""), ""))     # searched after its name, never before
             s["volume"] = sum(s.get("entries", {}).get("wk", [])) + sum(s.get("exits", {}).get("wk", []))
         self.stations_by_name = {s["name"]: s["id"] for s in self.stations.values()}
         # stations of different lines a short walk apart (Noida Sector 52 and the Aqua Line's
@@ -143,12 +162,16 @@ class Metro:
             return []
         hits = []
         for s in self.stations.values():
-            if s["_n"].startswith(n):
+            if s["_n"] == n:
+                score = -1                                    # the exact name before longer ones that start with it
+            elif s["_n"].startswith(n):
                 score = 0
             elif f" {n}" in f" {s['_n']}":
                 score = 1
             elif n in s["_n"].replace(" ", ""):
                 score = 2
+            elif f" {n}" in f" {s['_a']}":
+                score = 3
             else:
                 continue
             hits.append((score, -s["volume"], s))
