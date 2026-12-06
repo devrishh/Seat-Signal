@@ -1176,6 +1176,17 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
     return [o for o in ranked if o["minutes"] <= ranked[0]["minutes"] + 40][:5] if ranked else []
 
 
+def metro_service(a, b, minute: float, d: int, mixed: list):
+    """No metro trip at a night hour: when does the metro start, if there is a trip once it does (probed every 15 minutes, 4:30 to 7:00)?
+    The metro's public timetable gives the hours of each stretch; this asks the planner itself, so it is for this very trip."""
+    if mixed or not (minute < 420 or minute >= 1320):
+        return None
+    for m in range(270, 421, 15):
+        if metro_options(a, b, m, d):
+            return dict(closed=True, opens=fmt(m))
+    return None
+
+
 @app.get("/api/plan")
 def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="to"),
          time: str | None = None, day: str | None = None, prefer: str = "balanced",
@@ -1247,6 +1258,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
     if not opts and not mixed:
         return dict(origin=place_name(a), destination=place_name(b), options=[], day=day, depart=fmt(minute),
                     mode=mode, counts=dict(bus=0, metro=0), by_mode=dict(bus=[], metro=[]),
+                    service=dict(metro=metro_service(a, b, minute, d, mixed)),
                     message="No bus or metro trip found between these places.")
     # both lists are timed and returned together, so the app can slide between bus and metro without asking again
     jobs = leg_jobs(opts + mixed)
@@ -1348,6 +1360,7 @@ def plan(origin: str = Query(..., alias="from"), dest: str = Query(..., alias="t
                 starts=starts, best_start=(best_bus["legs"][0]["board_key"] if is_place(a) and best_bus else None),
                 start=a[4] if is_place(a) and len(a) > 4 else None,
                 mode=mode, options=by_mode[mode], by_mode=by_mode, counts=dict(bus=len(opts), metro=len(mixed)),
+                service=dict(metro=metro_service(a, b, minute, d, mixed)),
                 metro_walk_m=(round(near * 1000, -1) if not mixed and near is not None and near < 3 else None),   # walking beats the metro
                 compare=compare, departure_curve=times, tip=tip, traffic=bool(traffic),
                 hidden_low_data=hidden_low_data, only_low_data=only_low_data,
@@ -1537,6 +1550,18 @@ def metro_station(key: str, time: str | None = None, day: str | None = None):
                 busiest_entry_hour=hour(ent), busiest_exit_hour=hour(ext),
                 daily=(sum(ent) if ent else None), trains=trains, bus_stops=near_bus[:6],
                 crowding=any(METRO.lines[l]["crowding"] for l in s["lines"]))
+
+
+@app.get("/api/metro/board/{key}")
+def metro_board(key: str):
+    """Next trains at a station by direction, from the DMRC timetable (there is no live train feed), with the first train's run."""
+    _metro_on()
+    s = METRO.station(key)
+    if not s:
+        raise HTTPException(404, "Unknown metro station")
+    now = datetime.now(IST)
+    minute = now.hour * 60 + now.minute + now.second / 60
+    return dict(station=s["name"], weekday=now.weekday() < 5, trains=METRO.board(s["id"], minute, lambda m: ampm(int(m))))
 
 
 @app.get("/api/metro/trip")

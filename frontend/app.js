@@ -235,7 +235,7 @@ function wireSlide(id, read) {
 /* The stop or station's own vehicle, turning slowly as it floats (three.js, loaded only here). The still picture
    stays if WebGL or the script isn't there, or motion is reduced. */
 // a station's hours 5 am to midnight against its own busiest hour (people in + out), in four steps like the crowd colours
-const BUSY = ["Quiet", "Fairly busy", "Busy", "Very busy"];
+const BUSY = ["Quiet", "Fairly busy", "Busy", "Packed"];
 const stnBusy = (s) => { const t = s.entries.slice(5, 24).map((v, i) => v + s.exits[i + 5]), top = Math.max(1, ...t); return t.map((x) => (x / top < 0.4 ? 0 : x / top < 0.6 ? 1 : x / top < 0.8 ? 2 : 3)); };
 // on the map: the vehicle floats over its own stop or station, with the name above it
 const vehPin = (kind) => L.divIcon({ className: "v3d-pin", iconSize: [120, 84], iconAnchor: [60, 74], tooltipAnchor: [0, -66], html: float3d(kind) });
@@ -543,7 +543,7 @@ function autocomplete(input, onPick, { gps = false } = {}) {
     const run = async () => {
       ctl = new AbortController(); const mine = ctl;
       const metro = metroField(input), ck = `${metro ? "m" : "b"}${q.toLowerCase()}`;
-      const placesP = q.length >= 3 ? searchPlaces(q, mine.signal).catch(() => []) : Promise.resolve([]);   // asked at once: Google is the slow one
+      const placesP = q.length >= 2 ? searchPlaces(q, mine.signal).catch(() => []) : Promise.resolve([]);   // asked at once: Google is the slow one
       try {
         if (!seen.has(ck)) seen.set(ck, metro ? (await api(`/api/metro/stations?q=${enc(q)}&limit=6`)).map(stationItem) : await api(`/api/stops?q=${enc(q)}&limit=6`));
         stops = seen.get(ck);
@@ -726,6 +726,56 @@ const BUS3D = { ac: busSvg(["#C62828", "#EF5350", "#8E1B1B", "#E53935"]), plain:
 const liveBusIcon = (b) => L.divIcon({ className: `live-bus${b.ac === false ? " non-ac" : ""}${b.moving === false ? "" : " moving"}`, iconSize: null,
   html: `<span class="lb-rot" style="transform:rotate(${b.heading ?? 0}deg)">${BUS3D[b.ac === false ? "plain" : "ac"]}</span>${b.number ? `<span class="lb-no">${esc(b.number)}</span>` : ""}` });
 const seenAgo = (age) => `seen ${age < 60 ? `${age} s` : `${Math.round(age / 60)} min`} ago`;
+/* The stops ahead on a line, with the vehicle riding it by the clock: buses from the live feed, trains from the timetable.
+   n = { stops: [{ name, time, sec, eta }], at, age }: sec is when each stop is due, in seconds from when n arrived; age how long ago the
+   vehicle was at stop `at` (negative: it leaves that stop in a while). Counts go down by themselves; the vehicle moves between stops as
+   their times come; adopt(n) takes a fresh answer only when the vehicle has got further than the clock has it, so a stuck one keeps counting. */
+function mountTimeline(listEl, { icon, color, note, empty, onTick }) {
+  let cur = null, t0 = Date.now(), sig = "", shownAt = null, ol = null, vEl = null, timer = 0;
+  const paint = () => {
+    const el = Date.now() - t0, ahead = cur.stops.map((s, k) => ({ ...s, k })).filter((s) => s.eta != null);
+    onTick?.();
+    if (!ahead.length) { sig = ""; ol = null; listEl.innerHTML = `<small>${esc(empty)}</small>`; return; }
+    const due = (s) => (s.sec ?? s.eta * 60) * 1000, left = (s) => due(s) - el;
+    let at = cur.at; for (const s of ahead) if (s.k > cur.at && left(s) <= 0) at = s.k;      // the stops whose time is up are behind it
+    const rows = ahead.filter((s) => s.k >= at), lab = (s) => (left(s) < 30000 ? "Due now" : `In ${Math.ceil(left(s) / 60000)} min`);
+    const key = `${at}|${rows.map(lab).join()}`;
+    if (!ol || !ol.isConnected) {
+      listEl.innerHTML = `<p class="t-caption muted">${esc(note)}</p><ol class="bp-tl" style="--lb-line:${color}"></ol>`;
+      ol = $(".bp-tl", listEl); vEl = null; sig = "";
+    }
+    if (key !== sig) {
+      const moved = shownAt != null && at > shownAt, keep = ol.scrollTop;
+      sig = key; shownAt = at;
+      if (!vEl) { ol.innerHTML = `<em class="tl-bus">${icon}</em>`; vEl = ol.firstChild; }
+      ol.querySelectorAll("li").forEach((x) => x.remove());
+      ol.insertAdjacentHTML("beforeend", rows.map((s) => s.k === at   // the stop it has just passed, then the ones still to come
+        ? `<li class="now${s.here ? " here" : ""}"><i class="tl"></i><span>${esc(s.name)}</span></li>`
+        : `<li${s.here ? ` class="here"` : ""}><i class="tl"></i><span>${esc(s.name)}</span><b>${esc(s.time)}<small>${lab(s)}</small></b></li>`).join(""));
+      ol.scrollTop = keep;
+      if (moved && !matchMedia("(prefers-reduced-motion: reduce)").matches) {          // the list moves up as it passes a stop, the vehicle with it
+        vEl.style.transition = "none";
+        [...ol.children].forEach((x) => { x.classList.remove("slide"); void x.offsetWidth; x.classList.add("slide"); });
+        setTimeout(() => { vEl.style.transition = ""; ol.querySelectorAll(".slide").forEach((x) => x.classList.remove("slide")); }, 480);
+      }
+    }
+    // it rides the line between the stop it has passed and the next one: where it is = how far through that stretch
+    const lis = ol.querySelectorAll("li"), mid = (x) => x.offsetTop + x.offsetHeight / 2;
+    let f = 0;
+    if (rows.length > 1) {
+      const start = at === cur.at ? -cur.age * 1000 : due(rows[0]), end = due(rows[1]);
+      f = Math.max(0, Math.min(1, (el - start) / Math.max(1, end - start)));
+    }
+    const y = mid(lis[0]) + f * ((lis[1] ? mid(lis[1]) : mid(lis[0])) - mid(lis[0])) - 18;
+    vEl.style.setProperty("--y", `${y.toFixed(1)}px`);
+  };
+  const api_ = {
+    set(n) { cur = n; t0 = Date.now(); sig = ""; paint(); clearInterval(timer); timer = setInterval(() => (listEl.isConnected ? paint() : clearInterval(timer)), 1000); },
+    adopt(n) { if (n.at > cur.at && n.at >= shownAt) api_.set(n); else paint(); },
+    stop() { clearInterval(timer); },
+  };
+  return api_;
+}
 /* A tapped live bus: a card with its route and the stops ahead with expected times, each behind a button.
    Route draws the whole route (crowding now) with the bus on it, live, until the card closes. */
 async function openBus(m, rid, reg, mk) {
@@ -739,66 +789,30 @@ async function openBus(m, rid, reg, mk) {
   const d = await api(`/api/live/bus/${enc(rid)}?plate=${enc(reg)}`).catch(() => null);
   if (!card.isConnected) return;
   if (!d) { body.innerHTML = `<small>This bus is no longer in the live feed.</small>`; return; }
+  if (!mk && d.lat != null) m.panTo([d.lat, d.lon]);               // opened from a trip card: bring the bus into view
   const late = (x) => (Math.abs(x.behind ?? 99) <= 15 && paceText(x.behind) ? `, ${paceText(x.behind)}` : "");   // bigger gaps are a wrong trip start in the feed
   body.innerHTML = `<div class="bp-head">${plate(d.route, "sm")}<div><b>Towards ${esc(d.route.towards)}</b><small class="bp-seen"></small></div></div>
     <div class="map-pop-btns"><button type="button" class="btn secondary" data-a="route" aria-pressed="false">${IC.map}<span>Route</span></button></div>
     <div class="bp-sched"></div>`;
-  /* The schedule runs on the clock: each stop has a due time (when we got the answer + its minutes), so the counts go down by themselves,
-     the bus moves on to a stop when its time is up, and every few seconds the feed is asked again, which puts the bus where it really is. */
-  let cur = d, t0 = Date.now(), sig = "", shownAt = null, timers = [], seen = { age: d.age, behind: d.behind, t: t0 };
-  const listEl = $(".bp-sched", card), seenEl = $(".bp-seen", card);
-  let ol = null, busEl = null, segKey = "";
-  const paint = () => {
-    const el = Date.now() - t0, ahead = cur.stops.map((s, k) => ({ ...s, k })).filter((s) => s.eta != null);
-    seenEl.textContent = seenAgo(seen.age + Math.round((Date.now() - seen.t) / 1000)) + late(seen);
-    if (!ahead.length) { sig = ""; ol = null; listEl.innerHTML = `<small>We can't place this bus on its route right now.</small>`; return; }
-    const due = (s) => (s.sec ?? s.eta * 60) * 1000, left = (s) => due(s) - el;
-    let at = cur.at; for (const s of ahead) if (s.k > cur.at && left(s) <= 0) at = s.k;      // the stops whose time is up are behind it
-    const rows = ahead.filter((s) => s.k >= at), lab = (s) => (left(s) < 30000 ? "Due now" : `In ${Math.ceil(left(s) / 60000)} min`);
-    const key = `${at}|${rows.map(lab).join()}`;
-    if (!ol || !ol.isConnected) {
-      listEl.innerHTML = `<p class="t-caption muted">Expected times, from the usual ride times now</p><ol class="bp-tl${cur.route.ac ? "" : " non-ac"}"></ol>`;
-      ol = $(".bp-tl", listEl); busEl = null; sig = "";
-    }
-    if (key !== sig) {
-      const moved = shownAt != null && at > shownAt, keep = ol.scrollTop;
-      sig = key; shownAt = at;
-      if (!busEl) { ol.innerHTML = `<em class="tl-bus${cur.route.ac ? "" : " non-ac"}">${BUS3D[cur.route.ac ? "ac" : "plain"]}</em>`; busEl = ol.firstChild; }
-      ol.querySelectorAll("li").forEach((x) => x.remove());
-      ol.insertAdjacentHTML("beforeend", rows.map((s) => s.k === at   // the stop the bus has just passed, then the ones still to come
-        ? `<li class="now"><i class="tl"></i><span>${esc(s.name)}</span></li>`
-        : `<li><i class="tl"></i><span>${esc(s.name)}</span><b>${esc(s.time)}<small>${lab(s)}</small></b></li>`).join(""));
-      ol.scrollTop = keep;
-      if (moved && !matchMedia("(prefers-reduced-motion: reduce)").matches) {          // the list moves up as the bus passes a stop, the bus with it
-        busEl.style.transition = "none";
-        [...ol.children].forEach((x) => { x.classList.remove("slide"); void x.offsetWidth; x.classList.add("slide"); });
-        setTimeout(() => { busEl.style.transition = ""; ol.querySelectorAll(".slide").forEach((x) => x.classList.remove("slide")); }, 480);
-      }
-    }
-    // the bus rides the line between the stop it has passed and the next one, by the clock: where it is = how far through that stretch
-    const lis = ol.querySelectorAll("li"), mid = (x) => x.offsetTop + x.offsetHeight / 2;
-    let f = 0;
-    if (rows.length > 1) {
-      const start = at === cur.at ? -cur.age * 1000 : due(rows[0]), end = due(rows[1]);
-      f = Math.max(0, Math.min(1, (el - start) / Math.max(1, end - start)));
-    }
-    const y = mid(lis[0]) + f * ((lis[1] ? mid(lis[1]) : mid(lis[0])) - mid(lis[0])) - 18;
-    busEl.style.setProperty("--y", `${y.toFixed(1)}px`);
-  };
-  paint();
-  const stopLive = () => timers.forEach(clearInterval);
-  timers = [setInterval(() => (card.isConnected ? paint() : stopLive()), 1000), setInterval(async () => {
+  /* The schedule runs on the clock (see mountTimeline); every few seconds the feed is asked again, which puts the bus where it really is. */
+  let seen = { age: d.age, behind: d.behind, t: Date.now() };
+  const seenEl = $(".bp-seen", card);
+  const tl = mountTimeline($(".bp-sched", card), {
+    icon: BUS3D[d.route.ac ? "ac" : "plain"], color: d.route.ac ? "#E53935" : "#2E7D32", empty: "We can't place this bus on its route right now.",
+    note: "Expected times, from the usual ride times now",
+    onTick: () => { seenEl.textContent = seenAgo(seen.age + Math.round((Date.now() - seen.t) / 1000)) + late(seen); },
+  });
+  tl.set(d);
+  const again = setInterval(async () => {
     if (document.hidden) return;
     try {
       const n = await api(`/api/live/bus/${enc(rid)}?plate=${enc(reg)}`);
-      if (!card.isConnected) return stopLive();
+      if (!card.isConnected) return tl.stop();
       seen = { age: n.age, behind: n.behind, t: Date.now() };
-      // a bus that has got further than the clock has it: start again from where the feed puts it. One that hasn't moved
-      // keeps its times counting down (and moves on when they run out), not restarting at "In 3 min" each time we ask
-      if (n.at > cur.at && n.at >= shownAt) { cur = n; t0 = Date.now(); sig = ""; }
-      paint();
-    } catch (e) { if (/no longer/.test(e.message) && card.isConnected) { stopLive(); listEl.innerHTML = `<small>This bus is no longer in the live feed.</small>`; } }
-  }, 8000)];
+      tl.adopt(n);
+    } catch (e) { if (/no longer/.test(e.message) && card.isConnected) { tl.stop(); $(".bp-sched", card).innerHTML = `<small>This bus is no longer in the live feed.</small>`; } }
+  }, 8000);
+  const stopLive = () => { tl.stop(); clearInterval(again); };
   host.onClose(stopLive);
   const br = $('[data-a="route"]', card);
   let lay = null;
@@ -809,15 +823,16 @@ async function openBus(m, rid, reg, mk) {
     drawRide(lay, d.shape, d.profile, d.stops.map((s) => s.name), { map: m, keys: d.stops.map((s) => s.key) });
     m._liveFocus = { rid, plate: reg };               // keep this route's live buses on, zoomed out to the whole route
     br.setAttribute("aria-pressed", "true");
-    mk.setZIndexOffset(1500);
+    mk?.setZIndexOffset(1500);
     fitTo(m, lay, 24);
   };
-  host.onClose(() => { hide(); mk.setZIndexOffset(700); });
+  host.onClose(() => { hide(); mk?.setZIndexOffset(700); });
 }
 /* Buses on the road near the middle of the map, from the live feed: every 5 s, each gliding to its new place.
    routes, if given, returns the route ids to show (a trip map: only that trip's buses; none = no buses). */
 function liveBusLayer(m, centre, routes) {
   const lay = L.layerGroup().addTo(m), shown = new Map();
+  m._liveMk = shown;                              // by plate: a trip card can open the bus on the map
   let timer = 0, moveT = 0, busy = false;
   async function load() {
     clearTimeout(timer);
@@ -907,6 +922,23 @@ function closeCard(map) {
   map._cardMk?.getElement()?.classList.remove("is-sel"); map._cardMk = null;
 }
 const cardOn = (mk, make) => mk.on("click", () => openCard(mk._map, make(), mk));
+const liveBusesHTML = (routes) => {         // the live buses on their way to a stop, soonest first
+  const lv = (routes || []).filter((x) => x.live).sort((x, y) => x.live.eta - y.live.eta).slice(0, 3);
+  return lv.length ? `<div class="hp-live"><p class="t-caption muted">Live buses coming</p>${lv.map((x) =>
+    `<a class="hp-lv" href="#/route/${enc(x.id)}">${plate(x, "sm")}<span>Towards ${esc(x.towards)}</span><b>${x.live.eta === 0 ? "Due now" : `In ${x.live.eta} min`}</b></a>`).join("")}</div>` : "";
+};
+const nextTrainsHTML = (b, key) => {        // the next trains at a station, from the timetable
+  const rows = (b?.trains || []).filter((t) => t.next.length).sort((x, y) => x.next[0] - y.next[0]).slice(0, 3);
+  return rows.length ? `<div class="hp-live"><p class="t-caption muted">Next trains · timetable</p>${rows.map((t) =>
+    `<a class="hp-lv" href="#/station/${enc(key)}">${lineBar(t.color)}<span>Towards ${esc(t.towards)}</span><b>${inMin(t.next[0])}</b></a>`).join("")}</div>` : "";
+};
+/* a map card for a stop or station: once it is open, what is coming (live buses at a stop, trains at a station) is added under its name */
+function cardArrivals(box, s) {
+  const k = s.key || "", metro = /^m\d+$/.test(k);
+  if (!k || (!metro && isPlace(k))) return;
+  (metro ? api(`/api/metro/board/${enc(k)}`).then((b) => nextTrainsHTML(b, k)) : api(`/api/stop/${enc(k)}`).then((r) => liveBusesHTML(r.routes)))
+    .then((h) => { if (h && box.isConnected) box.querySelector("small")?.insertAdjacentHTML("afterend", h); }).catch(() => {});
+}
 function stopPopup(s, { pick } = {}) {
   const box = document.createElement("div"); box.className = "map-pop";
   if (/^m\d+$/.test(s.key || "")) {                   // a metro station: plan to or from its spot
@@ -917,6 +949,7 @@ function stopPopup(s, { pick } = {}) {
       ${pick && pk ? `<div class="map-pop-btns"><button type="button" class="btn secondary" data-w="from">Start here</button><button type="button" class="btn primary" data-w="to">Go here</button></div>` : ""}
       <p class="map-pop-links">${pk && !pick ? `<a href="#/plan?from=${enc(pk)}">Plan from here</a><a href="#/plan?to=${enc(pk)}">Plan to here</a>` : ""}<a href="#/station/${enc(s.key)}">Station details</a></p>`;
     if (pick && pk) $$("button[data-w]", box).forEach((b) => (b.onclick = () => { const map = liveMaps.find((m) => m.getContainer().contains(box)); closeCard(map); pick(b.dataset.w, { key: pk, name: s.name }); }));
+    setTimeout(() => cardArrivals(box, s));          // after the card is on the page
     return box;
   }
   box.innerHTML = `<b>${esc(s.name)}</b>${s.note ? `<small>${esc(s.note)}</small>` : s.routes ? `<small>${plural(s.routes, "route")}</small>` : ""}
@@ -924,6 +957,7 @@ function stopPopup(s, { pick } = {}) {
     ${pick ? `<div class="map-pop-btns"><button type="button" class="btn secondary" data-w="from">Start here</button><button type="button" class="btn primary" data-w="to">Go here</button></div>` : ""}
     ${s.key ? `<p class="map-pop-links">${pick ? "" : `<a href="#/plan?from=${enc(s.key)}">Plan from here</a><a href="#/plan?to=${enc(s.key)}">Plan to here</a>`}<a href="#/stop/${enc(s.key)}">Every bus here</a></p>` : ""}`;
   if (pick) $$("button[data-w]", box).forEach((b) => (b.onclick = () => { const map = liveMaps.find((m) => m.getContainer().contains(box)); closeCard(map); pick(b.dataset.w, s); }));
+  setTimeout(() => cardArrivals(box, s));
   return box;
 }
 
@@ -1297,13 +1331,16 @@ function homeMap() {
       if (w.source === "osm") card.insertAdjacentHTML("beforeend", `<p class="hp-credit">Walking route © OpenStreetMap contributors</p>`);   // Google's sits on the map already
     }).catch(() => {});
     placeCard(card);
-    if (metro) return;
+    if (metro) {                                     // the next trains, from the timetable
+      const b = await api(`/api/metro/board/${enc(s.key)}`).catch(() => null);
+      if (pickCard !== card || !b) return;
+      $(".hp-btns", card)?.insertAdjacentHTML("beforebegin", nextTrainsHTML(b, s.key));
+      return;
+    }
     const r = await api(`/api/stop/${enc(s.key)}`).catch(() => null);
     if (pickCard !== card) return;
-    const lv = (r?.routes || []).filter((x) => x.live).sort((x, y) => x.live.eta - y.live.eta).slice(0, 3);      // the live buses on their way here, soonest first
-    if (lv.length) $(".hp-routes", card).insertAdjacentHTML("beforebegin", `<div class="hp-live"><p class="t-caption muted">Live buses coming</p>${lv.map((x) =>
-      `<a class="hp-lv" href="#/route/${enc(x.id)}">${plate(x, "sm")}<span>Towards ${esc(x.towards)}</span><b>${x.live.eta === 0 ? "Due now" : `In ${x.live.eta} min`}</b></a>`).join("")}</div>`);
-    const seen = new Set(lv.map((x) => x.number)), rts = (r?.routes || []).filter((x) => !seen.has(x.number) && seen.add(x.number));
+    $(".hp-routes", card).insertAdjacentHTML("beforebegin", liveBusesHTML(r?.routes));
+    const seen = new Set((r?.routes || []).filter((x) => x.live).sort((x, y) => x.live.eta - y.live.eta).slice(0, 3).map((x) => x.number)), rts = (r?.routes || []).filter((x) => !seen.has(x.number) && seen.add(x.number));
     $(".hp-routes", card).innerHTML = rts.length ? rts.slice(0, 8).map((x) => plate(x, "sm")).join("") + (rts.length > 8 ? `<a class="t-small-strong link" href="#/stop/${enc(s.key)}">+${rts.length - 8} more</a>` : "")
       : `<span class="t-small muted">No routes found</span>`;
   };
@@ -1463,8 +1500,14 @@ function chooseMode(m) {
   }
 }
 const wireModeSlide = (root = document) => $$("[data-tmode]", root).forEach((b) => (b.onclick = () => chooseMode(b.dataset.tmode)));
+let planDraft = null;                          // the fields (and Bus | Metro) of the Plan page as left, for when you come back to it
+function savePlanDraft() {
+  const fi = $("#p-from"), ti = $("#p-to");
+  if (fi && ti) planDraft = !(fi.value || ti.value) ? null : { f: { v: fi.value, k: fi.dataset.key }, t: { v: ti.value, k: ti.dataset.key }, mode: planMode };
+}
 async function pagePlan(params) {
-  planMode = params.get("mode") === "metro" ? "metro" : "bus";
+  const bare = !params.get("from") && !params.get("to") && !params.get("q") && !restoreFields && planDraft;
+  planMode = params.get("mode") === "metro" || (bare && !params.get("mode") && planDraft.mode === "metro") ? "metro" : "bus";
   lastPlan = null; planFT = null; feederYes = false;   // results from an earlier trip don't belong to this page
   const pv = previewNow(), waiting = pv && params.get("try");
   view.innerHTML = `<div class="page">
@@ -1512,8 +1555,8 @@ async function pagePlan(params) {
   paintWhen();
   const [f, t] = await Promise.all([stopByKey(params.get("from")), stopByKey(params.get("to"))]);
   const submit = wireOD("p", { from: f, to: t });
-  if (restoreFields) {          // coming back from an Undo: put the fields back as they were
-    const r = restoreFields; restoreFields = null;
+  if (restoreFields || bare) {          // coming back from an Undo, or from another page: put the fields back as they were
+    const r = restoreFields || planDraft; restoreFields = null;
     [["#p-from", r.f], ["#p-to", r.t]].forEach(([sel, x]) => { const el = $(sel); el.value = x.v || ""; x.k ? (el.dataset.key = x.k) : delete el.dataset.key; });
   }
   if (!t && (params.get("focus") === "to" || params.get("q"))) {      // from Home: the start is set, type (or said) the destination
@@ -2203,9 +2246,14 @@ function renderPlan(p, from, to) {
     const other = planMode === "metro" ? "bus" : "metro", alt = p.counts?.[other];
     res.innerHTML = p.walk_m
       ? `<div class="card"><div class="state">${IC.walk}<b class="t-strong">Walk instead</b><p>${esc(p.origin)} and ${esc(p.destination)} are about ${p.walk_m} m apart. It's quicker to walk than to wait for a bus.</p></div></div>`
-      : planMode === "metro" && p.metro_walk_m
+      : planMode === "metro" && p.metro_walk_m && !p.service?.metro?.closed
       ? `${p.by_mode ? planSwitch(p) : ""}<div class="card"><div class="state">${IC.walk}<b class="t-strong">Walk instead</b><p>${esc(p.origin)} and ${esc(p.destination)} are about ${metres(p.metro_walk_m)} apart, around ${plural(Math.max(1, Math.round(p.metro_walk_m / 1000 * 1.25 / 4.5 * 60)), "minute")} on foot. That's quicker than going into the metro.</p>
         ${p.counts?.bus ? `<button type="button" class="btn secondary" data-pmode="bus">See ${plural(p.counts.bus, "bus trip")}</button>` : ""}</div></div>`
+      : planMode === "metro" && p.service?.metro?.closed
+      ? `${p.by_mode ? planSwitch(p) : ""}<div class="card"><div class="state">${IC.clock.replace("<svg", '<svg style="stroke:var(--muted)"')}<b class="t-strong">The metro isn't running at ${clock(toMin(p.depart))}</b>
+        <p>Trains between these places start at about ${clock(toMin(p.service.metro.opens))}. Plan for the first train, or see the buses.</p>
+        <a class="btn primary" style="text-decoration:none" href="#/plan?from=${enc(from)}&to=${enc(to)}&time=${p.service.metro.opens}&day=${p.day}&mode=metro">Plan for ${clock(toMin(p.service.metro.opens))}</a>
+        ${alt ? `<button type="button" class="btn secondary" data-pmode="${other}">${`See ${plural(alt, "bus trip")}`}</button>` : ""}</div></div>`
       : `${p.by_mode ? planSwitch(p) : ""}<div class="card"><div class="state">${IC.search.replace("<svg", '<svg style="stroke:var(--muted)"')}<b class="t-strong">${planMode === "metro" ? "No metro trip found" : "No buses found"}</b>
         <p>${planMode === "metro" ? "No metro station is close enough to both ends of this trip, even with a bus to the station." : "We couldn't find a direct bus or a trip with one change between these stops in the October ticket data."}</p>
         ${alt ? `<button type="button" class="btn secondary" data-pmode="${other}">${other === "metro" ? `See ${plural(alt, "metro trip")}` : `See ${plural(alt, "bus trip")}`}</button>` : ""}</div></div>`;
@@ -2254,6 +2302,7 @@ function renderPlan(p, from, to) {
         ? (o.live.stops_away ? `Next ${esc(routeName(o.legs[0].route.number))} is ${plural(o.live.stops_away, "stop")} away, due in about ${plural(o.live.eta, "minute")}` : `A ${esc(routeName(o.legs[0].route.number))} is at the stop now`)
           + (paceText(o.live.behind) ? `<small class="kv-sub">This bus is ${paceText(o.live.behind)}</small>` : "")
         : "No bus seen coming yet"}</b></div>` : ""}
+      ${o.live?.plate && !isM(o.legs[0]) && !o.legs[0].route.feeder ? `<div class="live-track"><i class="live-dot" aria-hidden="true"></i><div><b>${o.live.stops_away === 0 ? "This bus is at your stop" : o.live.stops_away <= 6 || o.live.eta <= 12 ? "This bus is arriving at your stop" : "A bus is on its way to your stop"}</b><small>${o.live.stops_away ? `${plural(o.live.stops_away, "stop")} away · about ${o.live.eta} min` : "At the stop now"}</small></div><button type="button" class="btn secondary" data-track="${enc(o.legs[0].route.id)},${enc(o.live.plate)}">${IC.map}<span>Check live route</span></button></div>` : ""}
       ${isM(o.legs[0])
         ? `<div class="kv"><span>Train at ${esc(o.legs[0].board)}</span><b class="tnum">about ${clock(toMin(o.legs[0].depart))}<small class="kv-sub">from the DMRC timetable</small></b></div>`
         : `<div class="kv"><span>${o.legs[0].route.feeder ? "Feeder" : "Bus"} at ${esc(o.legs[0].board)}</span><b class="tnum">${o.legs[0].wait_source === "live" ? "" : "about "}${clock(toMin(o.legs[0].depart))}<small class="kv-sub">${o.legs[0].wait_source === "live" ? "from the live feed" : `${o.legs[0].wait ? `in about ${plural(o.legs[0].wait, "minute")}, ` : ""}${o.legs[0].route.feeder ? "from the planned feeder timetable" : "from the timetable"}`}</small></b></div>`}
@@ -2307,6 +2356,13 @@ function renderPlan(p, from, to) {
     };
     // desktop: tapping a card shows it on the side map; phones move the map only with Show stops / Show on map
     card.onclick = (e) => { if (!narrow() && !e.target.closest("a, button, .leaflet-container")) showTripOnMap(p.options[i], i); };
+    $$("[data-track]", card).forEach((b) => (b.onclick = (e) => {      // the bus coming to your stop: its live card on the trip map
+      e.stopPropagation();
+      const [rid, reg] = b.dataset.track.split(",").map(decodeURIComponent);
+      if (tripShown !== i) showTripOnMap(p.options[i], i);
+      $("#plan-map")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (planMap && alive(planMap)) openBus(planMap, rid, reg, planMap._liveMk?.get(reg) || null);
+    }));
     $(".show-map", card).onclick = (e) => { e.stopPropagation(); showTripOnMap(p.options[i], i); $("#plan-map").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
   });
   showTripOnMap(p.options[0], 0);
@@ -2598,6 +2654,47 @@ async function pageMetroLine(key, params) {
     }
   } catch (e) { view.innerHTML = `<div class="page">${errorBox(e.message)}</div>`; }
 }
+const trainSvg = (c) => `<svg viewBox="0 0 14 31" aria-hidden="true"><rect x="1" y="1" width="12" height="29" rx="5" fill="${c}"/><rect x="3" y="4" width="8" height="5" rx="1.5" fill="#0f172a" opacity=".75"/><rect x="3" y="13" width="8" height="2.5" rx="1" fill="#0f172a" opacity=".4"/><rect x="3" y="18" width="8" height="2.5" rx="1" fill="#0f172a" opacity=".4"/><rect x="3" y="23" width="8" height="2.5" rx="1" fill="#0f172a" opacity=".4"/></svg>`;
+const inMin = (sec) => (sec < 30 ? "Due now" : `In ${Math.ceil(sec / 60)} min`);
+/* Next trains at a station, by direction, from the DMRC timetable (DMRC publishes no live train positions, so this says "timetable", never "live").
+   Tap a direction: the first train's run, riding the line by the clock like the bus schedule. */
+function mountNextTrains(box, key) {
+  let data = null, t0 = 0, open = -1, tl = null, timer = 0, poll = 0;
+  const left = (sec) => Math.max(0, sec - Math.round((Date.now() - t0) / 1000));
+  const stop = () => { clearInterval(timer); clearInterval(poll); tl?.stop(); };
+  const times = (t) => {
+    const n = t.next.map(left);
+    return n.length ? `<b class="tnum">${inMin(n[0])}</b>${n.length > 1 ? `<small>then ${n.slice(1).map((x) => Math.ceil(x / 60)).join(", ")} min</small>` : ""}` : `<small>No more trains today</small>`;
+  };
+  const draw = () => {
+    if (!data.trains.length) { box.innerHTML = `<div class="row-empty">No trains from this station.</div>`; return; }
+    box.innerHTML = data.trains.map((t, i) => `<div class="nt${i === open ? " open" : ""}" data-i="${i}">
+      <button type="button" class="row mrow nt-row" aria-expanded="${i === open}" ${t.run ? "" : "disabled"}>${lineBar(t.color)}
+        <span class="row-main"><b>Towards ${esc(t.towards)}</b><small>${esc(lineFull({ name: t.line_name }))}</small></span>
+        <span class="row-value nt-times">${times(t)}</span>${t.run ? chev : ""}</button>
+      <div class="nt-run bp-sched"></div></div>`).join("") +
+      `<p class="t-caption muted nt-note">${data.weekday ? "From the DMRC timetable, not live train positions." : "From the DMRC weekday timetable, not live positions. Weekend trains may run less often."}</p>`;
+    $$(".nt-row", box).forEach((b) => (b.onclick = () => { open = open === +b.parentNode.dataset.i ? -1 : +b.parentNode.dataset.i; tl?.stop(); tl = null; draw(); }));
+    if (open >= 0 && data.trains[open]?.run) {
+      const t = data.trains[open];
+      tl = mountTimeline($(".nt.open .nt-run", box), { icon: trainSvg(t.color), color: t.color, note: "The next train's run, from the timetable", empty: "No train on this stretch now." });
+      tl.set(t.run);
+    }
+  };
+  const load = async () => {
+    try { data = await api(`/api/metro/board/${enc(key)}`); } catch (e) { if (!data) box.innerHTML = `<div class="row-empty">${esc(e.message)}</div>`; return; }
+    t0 = Date.now();
+    if (open >= data.trains.length) open = -1;
+    draw();
+  };
+  const tick = () => {
+    if (!box.isConnected) return stop();
+    if (data) $$(".nt", box).forEach((el) => { const t = data.trains[+el.dataset.i]; if (t) $(".nt-times", el).innerHTML = times(t); });
+  };
+  load();
+  timer = setInterval(tick, 1000);
+  poll = setInterval(() => (document.hidden ? 0 : load()), 30000);      // the clock runs it between asks; this moves on to the next train
+}
 async function pageStation(key) {
   view.innerHTML = `<div class="page">${loading}</div>`;
   try {
@@ -2618,7 +2715,9 @@ async function pageStation(key) {
         <div class="card map-card"><div class="map-head"><span class="t-small-strong">Where it is</span><a class="link t-small-strong" target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lon}#map=17/${s.lat}/${s.lon}">Open in full map</a></div>
           <div class="map map-sm" id="stop-map" role="region" aria-label="Map around ${esc(s.name)}"></div></div>
       </div><div>
-        <div class="section-title" style="margin-top:0!important"><h2 class="t-heading">Trains from here</h2><span class="t-small muted">${clock(toMin(s.slot))}</span></div>
+        <div class="section-title" style="margin-top:0!important"><h2 class="t-heading">Next trains</h2><span class="t-small muted">Timetable</span></div>
+        <div class="card rows" id="next-trains"><div class="row-empty">Loading…</div></div>
+        <div class="section-title"><h2 class="t-heading">Trains from here</h2><span class="t-small muted">${clock(toMin(s.slot))}</span></div>
         <div class="card rows">${s.trains.map((t) => `<a class="row mrow" href="#/metro/${enc(t.line)}" style="text-decoration:none;color:inherit">${lineBar(t.color)}
           <span class="row-main"><b>${esc(lineFull({ name: t.line_name }))} towards ${esc(t.towards)}</b><small>Next: ${esc(t.next)}${t.every ? ` · every ${t.every} min` : ""}${t.per_train != null ? ` · ${onTrain(t.per_train, t.full)}` : ""}</small></span>
           <span class="row-value">${t.crowd != null ? pill(lvName(t.level)) : ""}</span>${chev}</a>`).join("")}</div>
@@ -2632,6 +2731,7 @@ async function pageStation(key) {
       wireSlide("st-slide", (i) => { const w = BUSY[busy[i]], t = `${hr(i + 5)} to ${hr(i + 6)}`;
         return [`<b class="tnum cs-time">${t}</b><span class="cs-word lv-${LEVELS[busy[i]]}">${w}</span><small class="cs-sub">${inr(en[i])} in · ${inr(ex[i])} out</small>`, `${t}, ${w}`]; });
     }
+    mountNextTrains($("#next-trains"), key);
     const m = makeMap($("#stop-map"), { center: [s.lat, s.lon], zoom: 15.5 });
     if (m) {
       stopsLayer(m).catch(() => {}); stationsLayer(m).catch(() => {});
@@ -3062,6 +3162,7 @@ function render({ quiet = false } = {}) {
   if (quiet && path === "/plan" && params.get("from") && params.get("to") && $("#results")) return runPlan(params.get("from"), params.get("to"));
   if (quiet && !(params.get("from") && params.get("to")) && ((path === "/plan" && $("#plan-form")) || (path === "/best" && $("#best-form")))) return;
   if (quiet && lastPath === raw && $("#home-map")) return homePulse();     // keep the map, the dot and the sheet where they are
+  savePlanDraft();
   document.documentElement.classList.remove("home-map"); homeUI = null;
   const y = window.scrollY;
   picker?.close(true);

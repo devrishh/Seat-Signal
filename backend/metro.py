@@ -115,6 +115,12 @@ class Metro:
         self.edges = {(e["line"], e["a"], e["b"]): e for e in d["edges"]}
         # before distances and walking links use the positions (a no-op once metro.json has them)
         fix_positions(self.stations, lambda a, b: next(e["min"] for (_, p, q), e in self.edges.items() if (p, q) == (a, b)))
+        tp = root / "data" / "metro_times.json"          # the minute each weekday train leaves each stretch (pipeline/build_metro_times.py)
+        self.times = {}
+        if tp.exists():
+            for k, v in json.loads(tp.read_text()).items():
+                ln, u, w = k.split("|")
+                self.times[(ln, int(u), int(w))] = v
         self.adj: dict[int, list] = {}
         for (line, a, b), e in self.edges.items():
             e["km"] = _hav((self.stations[a]["lat"], self.stations[a]["lon"]), (self.stations[b]["lat"], self.stations[b]["lon"])) * 1.08
@@ -387,6 +393,54 @@ class Metro:
             return None
         return dict(legs=out_legs, depart=minute, arrive=arrive, minutes=round(arrive - minute, 1),
                     km=round(km, 1), fare=self.fare(km, d), changes=len(out_legs) - 1)
+
+    def _service(self, line: str, a: int, b: int):
+        """The service (stop list) that runs a -> b: a through service first, a short one if that is all there is."""
+        for group in (self.lines[line]["main"], self.lines[line]["services"]):
+            for sv in group:
+                seq = sv["stops"]
+                for k in range(len(seq) - 1):
+                    if seq[k] == a and seq[k + 1] == b:
+                        return seq, k
+        return None, -1
+
+    def board(self, sid: int, minute: float, label, ahead: int = 12, back: int = 12) -> list[dict]:
+        """The next trains leaving station sid, by direction, and for the first one its whole run as the app's schedule shows it:
+        stops from where that train is now to `ahead` stations past sid, each with the seconds until it gets there.
+        Times are the DMRC weekday timetable; a station-to-station time is the usual (median) one, so mid-run stops are close, not exact.
+        minute = minutes since midnight (with seconds); label(minute) -> "5:42 pm"."""
+        out = []
+        for (line, a, b), e in self.edges.items():
+            if a != sid:
+                continue
+            dep = sorted({round(t, 1) for t in self.times.get((line, a, b), []) if t >= minute - 0.5})     # one train, not the same timetable row twice
+            ln = self.lines[line]
+            row = dict(line=line, line_name=ln["name"], color=ln["color"], towards=self._towards(line, a, b),
+                       next=[max(0, round((t - minute) * 60)) for t in dep[:3]], run=None)
+            seq, k = self._service(line, a, b)
+            if dep and seq:
+                T = dep[0]
+                # minutes from the train's departure at sid to each stop of the service (before it: negative)
+                cum = [0.0] * len(seq)
+                for j in range(k + 1, len(seq)):
+                    cum[j] = cum[j - 1] + self.edges[(line, seq[j - 1], seq[j])]["min"]
+                for j in range(k - 1, -1, -1):
+                    cum[j] = cum[j + 1] - self.edges[(line, seq[j], seq[j + 1])]["min"]
+                lo = k
+                while lo > 0 and lo > k - back and (T + cum[lo] - minute) > 0:     # back to where that train is now
+                    lo -= 1
+                hi = min(len(seq), k + ahead + 1)
+                stops = []
+                for j in range(lo, hi):
+                    sec = round((T + cum[j] - minute) * 60)
+                    stops.append(dict(name=self.stations[seq[j]]["name"], sec=sec, eta=round(sec / 60),
+                                      time=label(int(T + cum[j])), here=(j == k)))
+                passed = [i for i, x in enumerate(stops) if x["sec"] <= 0]
+                at = passed[-1] if passed else 0
+                row["run"] = dict(stops=stops, at=at, age=-stops[at]["sec"])
+            out.append(row)
+        out.sort(key=lambda r: (r["line_name"], r["towards"]))
+        return out
 
     def _towards(self, line: str, a: int, b: int) -> str:
         for s in self.lines[line]["main"]:
