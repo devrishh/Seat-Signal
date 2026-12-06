@@ -827,7 +827,7 @@ CHAT = Chat(_file_key("GEMINI_API_KEY", "gemini_key.txt"))     # a Gemini API ke
 
 @app.post("/api/chat")
 def chat(request: Request, body: dict = Body(...)):
-    """Saathi: {messages: [{role, content}]} -> {reply, trip}. reply is one of our own fixed sentences; trip (start, end, mode, time,
+    """Saathi: {messages: [{role, content}], trip: the trip on the go} -> {reply, trip}. reply is one of our own fixed sentences; trip (start, end, mode, time,
     day) is what the page fills in. Same-site only, small, and limited per rider and for the whole site."""
     if int(request.headers.get("content-length") or 0) > 4000:
         raise HTTPException(413, "That message is too long.")
@@ -839,7 +839,7 @@ def chat(request: Request, body: dict = Body(...)):
     if not CHAT.allow(who):
         raise HTTPException(429, "That's a lot of messages. Try again in a few minutes.")
     try:
-        return CHAT.ask(body.get("messages"))
+        return CHAT.ask(body.get("messages"), body.get("trip"))
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception:                                  # the API's own error text can carry details we don't pass on

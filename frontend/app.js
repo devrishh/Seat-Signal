@@ -3329,7 +3329,7 @@ const SAA = {
     wait: (m, n) => (n ? `The next ${m} is due in about ${n} min.` : `The next ${m} is due now.`),
     calm: "This is already close to the calmest time to leave. The whole day is on the Best time page.", day: "See the whole day",
     none: "I couldn't find a trip between those places.", closed: (t) => `The metro isn't running then. It starts at about ${t}.`,
-    notrip: "Tell me where you're going first, then ask again.", nostation: "I couldn't find that metro station.",
+    notrip: "Tell me where you're going first, then ask again.", noloc: "I couldn't get your location. Allow location for this site, or tell me the starting place.", outside: "You're outside Delhi, so I can't start from your location. Tell me a starting place in Delhi.", nostation: "I couldn't find that metro station.",
     trains: (st, rows) => `Next trains at ${st}: ${rows}.`, row: (to, n) => `towards ${to} ${n ? `in ${n} min` : "now"}`, nomore: (st) => `No more trains today at ${st}.`,
   },
   hi: {
@@ -3342,7 +3342,7 @@ const SAA = {
     wait: (m, n) => (n ? `अगली ${m} लगभग ${n} मिनट में आएगी।` : `अगली ${m} अभी आ रही है।`),
     calm: "यह पहले से ही निकलने का काफ़ी शांत समय है। पूरे दिन का हाल 'सबसे अच्छा समय' पेज पर है।", day: "पूरा दिन देखें",
     none: "इन जगहों के बीच कोई यात्रा नहीं मिली।", closed: (t) => `उस समय मेट्रो नहीं चलती। यह लगभग ${t} से शुरू होती है।`,
-    notrip: "पहले बताइए कहाँ जाना है, फिर पूछिए।", nostation: "वह मेट्रो स्टेशन नहीं मिला।",
+    notrip: "पहले बताइए कहाँ जाना है, फिर पूछिए।", noloc: "आपकी लोकेशन नहीं मिली। इस साइट के लिए लोकेशन की अनुमति दें, या शुरू करने की जगह बताइए।", outside: "आप दिल्ली से बाहर हैं, इसलिए आपकी लोकेशन से यात्रा शुरू नहीं हो सकती। दिल्ली में शुरू करने की जगह बताइए।", nostation: "वह मेट्रो स्टेशन नहीं मिला।",
     trains: (st, rows) => `${st} पर अगली ट्रेनें: ${rows}।`, row: (to, n) => `${to} की ओर ${n ? `${n} मिनट में` : "अभी"}`, nomore: (st) => `${st} पर आज और ट्रेनें नहीं हैं।`,
   },
 };
@@ -3379,15 +3379,24 @@ async function waitPlan(before) {          // the trips for what was just filled
   for (let i = 0; i < 250 && !(lastPlan && lastPlan !== before && lastPlan.options && $("#results .opt, #results .state")); i++) await new Promise((r) => setTimeout(r, 80));
   return lastPlan !== before ? lastPlan : null;
 }
-async function applyTrip(t) {          // fill the Plan page's boxes and search, as if the rider had done it
+async function applyTrip(t, lang = "en") {          // fill the Plan page's boxes and search, as if the rider had done it
   const here = () => location.hash.startsWith("#/plan") && typeof $("#plan-form")?.onsubmit === "function";
+  const T = SAA[lang];
+  const spot = async (name, key) => {        // a place to put in a box: MYLOCATION is where the phone says they are; a key from before is kept as it was
+    if (name !== "MYLOCATION") return { name, key };
+    const c = await myLocation().catch(() => { throw new Error(T.noloc); });
+    if (!inDelhi(c)) throw new Error(T.outside);
+    return { key: placeKey(c.latitude, c.longitude, "Your location"), name: (await fullAddress(c.latitude, c.longitude)) || "Your location" };
+  };
+  const [a, b] = await Promise.all([spot(t.start, t.sk), spot(t.end, t.ek)]);
   if (here() && planMode === t.mode) { /* already on it */ }
   else if (here()) chooseMode(t.mode);
   else location.hash = `#/plan?mode=${t.mode}`;
   for (let i = 0; i < 150 && !(here() && planMode === t.mode); i++) await new Promise((r) => setTimeout(r, 20));
   const fi = $("#p-from"), ti = $("#p-to");
   if (!fi || !ti || !here()) return false;
-  fi.value = t.start; ti.value = t.end; delete fi.dataset.key; delete ti.dataset.key;      // the search resolves the words, as for typing
+  fi.value = a.name; ti.value = b.name;
+  a.key ? (fi.dataset.key = a.key) : delete fi.dataset.key; b.key ? (ti.dataset.key = b.key) : delete ti.dataset.key;      // no key: the search resolves the words, as for typing
   if (t.time) {
     $('#seg-when [data-v="later"]').click(); $("#p-time").value = t.time;
     if (t.day) $(`#seg-pday [data-v="${t.day}"]`)?.click();
@@ -3427,10 +3436,23 @@ function initChat() {
   const fab = $(".chat-fab", root), panel = $(".chat-panel", root), log = $(".chat-log", root), info = $(".chat-info", root), infoBtn = $(".chat-i", root), input = $(".chat-in", root), mic = $(".chat-mic", root);
   /* the chat is kept for the visit (all pages, and a reload): what was said, what the helper was told, whether it was open */
   const keep = (() => { try { return JSON.parse(sessionStorage.getItem("saathi") || "null"); } catch { return null; } })() || {};
-  const mem = { open: !!keep.open, hist: keep.hist || [], log: keep.log || [], chips: keep.chips || null };
+  const mem = { open: !!keep.open, hist: keep.hist || [], log: keep.log || [], chips: keep.chips || null, trip: keep.trip || null };
   const save = () => { try { sessionStorage.setItem("saathi", JSON.stringify({ ...mem, hist: mem.hist.slice(-8), log: mem.log.slice(-40) })); } catch {} };
   hist.push(...mem.hist);
   const scrollEnd = () => { log.scrollTop = log.scrollHeight; };
+  /* The trip on the go (both places, how, when), kept so every later question is about it. What is on the Plan page wins, so a
+     trip the rider searched themselves is remembered too; where the phone put them is remembered as a key, not as words. */
+  const mark = (t) => { mem.trip = t; save(); };
+  const noteTrip = () => {
+    const fi = $("#p-from"), ti = $("#p-to");
+    if (!(location.hash.startsWith("#/plan") && lastPlan && planFT && fi?.value && ti?.value)) return;
+    const later = $("#seg-when button.on")?.dataset.v === "later";
+    mark({ start: fi.value, end: ti.value, sk: planFT[0], ek: planFT[1], mode: planMode, time: later ? $("#p-time")?.value || null : null, day: later ? $("#seg-pday button.on")?.dataset.v || null : null });
+  };
+  const hint = () => {                               // what the model is told about it: names only (the phone's spot is a word, not coordinates)
+    const t = mem.trip, mine = (k) => /~Your location$/.test(k || "");
+    return t ? { start: mine(t.sk) ? "MYLOCATION" : t.start, end: mine(t.ek) ? "MYLOCATION" : t.end, mode: t.mode, time: t.time, day: t.day } : null;
+  };
   const add = (who, text, cls = "", link) => {
     const d = document.createElement("div"); d.className = `chat-msg ${who} ${cls}`; d.textContent = text;
     if (link) { const a = document.createElement("a"); a.href = link.href; a.className = "chat-link"; a.textContent = link.text; d.appendChild(a); }
@@ -3466,7 +3488,7 @@ function initChat() {
     if (!info.hidden) info.focus(); else if (!narrow()) input.focus();
   };
   $(".chat-new", root).onclick = () => {                  // start over
-    mem.hist = []; mem.log = []; mem.chips = null; hist.length = 0; log.textContent = ""; save();
+    mem.hist = []; mem.log = []; mem.chips = null; mem.trip = null; hist.length = 0; log.textContent = ""; save();
     infoBtn.onclick(); toggle(true);
   };
   fab.onclick = () => toggle(panel.hidden);
@@ -3477,12 +3499,12 @@ function initChat() {
   const send = async (text, sorted) => {
     text = text.trim();
     if (!text || busy) return;
-    busy = true; input.value = ""; chips(null); say("me", text); hist.push({ role: "user", content: text });
+    busy = true; input.value = ""; chips(null); noteTrip(); say("me", text); hist.push({ role: "user", content: text });
     const wait = add("bot", "…", "wait");
     try {
       let j = sorted;
       if (!j) {
-        const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: hist.slice(-8) }) });
+        const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ messages: hist.slice(-8), trip: hint() }) });
         j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.detail || "The assistant couldn't answer just now. Try again.");
       }
@@ -3506,15 +3528,21 @@ function initChat() {
         }
       } else if (j.trip) {                                                               // fill the trip in, then answer from its trips
         const before = lastPlan;
-        if (await applyTrip(j.trip)) {
+        if (await applyTrip(j.trip, lang)) {
           const p = await waitPlan(before);
+          noteTrip();
           if (p && j.ask !== "none") show(tripAnswer(j.ask, p, p.options[0], lang));
           if (p?.options?.length) { toTrip($(".opt")); next = follow(lang, j.ask); }
         }
-      } else if (j.intent === "this_trip") {                                             // about the trip already on screen
-        const p = lastPlan, o = p?.options?.[Math.max(0, tripShown)];
-        if (!o) say("bot", T.notrip);
-        else { show(tripAnswer(j.ask, p, o, lang)); toTrip($$(".opt")[Math.max(0, tripShown)]); next = follow(lang, j.ask); }
+      } else if (j.intent === "this_trip") {                                             // about the trip on the go
+        if (!mem.trip) say("bot", T.notrip);
+        else {
+          const t = mem.trip, onScreen = location.hash.startsWith("#/plan") && lastPlan && planFT?.[0] === t.sk && planFT?.[1] === t.ek && planMode === t.mode;
+          if (!onScreen) { const before = lastPlan; if (await applyTrip(t, lang)) await waitPlan(before); }      // take them back to it
+          const p = lastPlan, o = p?.options?.[Math.max(0, tripShown)];
+          if (!o) say("bot", T.notrip);
+          else { show(tripAnswer(j.ask, p, o, lang)); toTrip($$(".opt")[Math.max(0, tripShown)]); next = follow(lang, j.ask); }
+        }
       }
       chips(next);
     } catch (e) {
