@@ -842,7 +842,7 @@ def _same_site(request: Request) -> bool:
         not h.get("sec-fetch-site") and urlparse(h.get("origin") or h.get("referer") or "").netloc == h.get("host"))
 
 
-CHAT = Chat(_file_key("GEMINI_API_KEY", "gemini_key.txt"))     # a Gemini API key; stays here, never sent to the browser
+CHAT = Chat(_file_key("GEMINI_API_KEY", "gemini_key.txt"), _file_key("NVIDIA_API_KEY", "nvidia_key.txt"))     # Gemini, then NVIDIA as a backup; keys stay here, never sent to the browser
 
 
 @app.post("/api/chat")

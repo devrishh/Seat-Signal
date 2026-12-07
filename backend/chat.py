@@ -13,11 +13,16 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict, deque
 
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.1-flash-lite")
+FALLBACK = os.environ.get("GEMINI_FALLBACK", "gemini-flash-lite-latest")      # tried when MODEL is overloaded (a 503 on 7 Dec 2026); it rejects thinkingBudget, so it is asked without it
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
+TRIES = (MODEL, FALLBACK, FALLBACK)               # the fallback twice: Google's overload hits both models in turn
+NV_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+NV_MODEL = os.environ.get("NVIDIA_MODEL", "nvidia/nemotron-3.5-bolt-e4b")           # the last resort when Google fails; needs NVIDIA_API_KEY or nvidia_key.txt
 TIMEOUT_S = 15
 # What one rider, and the whole site, may ask. The real ceiling is the balance on the key's billing account at Google.
 PER_IP, PER_IP_S, PER_HOUR, PER_DAY = 12, 600, 300, 1500
@@ -59,6 +64,9 @@ PAGE_NAME = {
     "crowd_map": {"en": "the crowd map", "hi": "भीड़ का नक्शा"}, "metro_lines": {"en": "the metro lines", "hi": "मेट्रो लाइनें"},
     "routes": {"en": "the bus routes", "hi": "बस रूट"}, "stops": {"en": "the stops and stations", "hi": "स्टॉप और स्टेशन"},
     "about": {"en": "how we know", "hi": "हम कैसे जानते हैं"}, "home": {"en": "the home page", "hi": "होम पेज"}}
+
+NV_FORMAT = "\nReply with one JSON object and nothing else, with exactly these keys: " + "; ".join(
+    f'"{k}" ({" | ".join(v["enum"])})' if "enum" in v else f'"{k}" (text)' for k, v in SCHEMA["properties"].items()) + "."
 
 HERE = "MYLOCATION"           # what the model writes when the rider means where they are now; the page asks the phone for it
 MINE = {"en": "your location", "hi": "आपकी लोकेशन"}
@@ -158,8 +166,8 @@ def answer(raw: dict) -> dict:
 
 
 class Chat:
-    def __init__(self, key: str):
-        self.key, self.on = key, bool(key)
+    def __init__(self, key: str, nv_key: str = ""):
+        self.key, self.nv, self.on = key, nv_key, bool(key or nv_key)
         self.hits: dict[str, deque] = defaultdict(deque)
         self.all: deque = deque()
         self.seen: dict[str, dict] = {}
@@ -183,6 +191,28 @@ class Chat:
                     del self.hits[k]
             return True
 
+    def _gemini(self, msgs, now) -> dict:
+        cfg = dict(temperature=0, maxOutputTokens=MAX_OUT, responseMimeType="application/json", responseSchema=SCHEMA)
+        body = lambda c: json.dumps(dict(systemInstruction=dict(parts=[dict(text=SYSTEM + now)]), contents=msgs, generationConfig=c)).encode()
+        for i, model in enumerate(TRIES):
+            req = urllib.request.Request(URL.format(model), body(cfg if i else dict(cfg, thinkingConfig=dict(thinkingBudget=0))), {"x-goog-api-key": self.key, "content-type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+                    resp = json.loads(r.read())
+                return json.loads(resp["candidates"][0]["content"]["parts"][0]["text"])
+            except (urllib.error.HTTPError, TimeoutError, urllib.error.URLError) as e:
+                if i == len(TRIES) - 1 or (isinstance(e, urllib.error.HTTPError) and e.code not in (429, 500, 503)):
+                    raise                                  # the last try failed too, or the error is ours (400, 403), not overload
+
+    def _nvidia(self, msgs, now) -> dict:
+        turns = [dict(role="assistant" if m["role"] == "model" else "user", content=m["parts"][0]["text"]) for m in msgs]
+        body = json.dumps(dict(model=NV_MODEL, temperature=0, max_tokens=200, messages=[dict(role="system", content=SYSTEM + now + NV_FORMAT)] + turns)).encode()
+        req = urllib.request.Request(NV_URL, body, {"Authorization": f"Bearer {self.nv}", "content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+            text = json.loads(r.read())["choices"][0]["message"]["content"]
+        a, b = text.find("{"), text.rfind("}")                  # the model may wrap the object in words or a code fence
+        return json.loads(text[a:b + 1])
+
     def ask(self, messages, trip=None) -> dict:
         msgs = clean(messages)
         if not msgs:
@@ -191,20 +221,18 @@ class Chat:
         key = json.dumps(msgs, ensure_ascii=False) if len(msgs) == 1 and not now else None      # the same lone message always sorts the same way
         if key and key in self.seen:
             return self.seen[key]
-        body = json.dumps(dict(
-            systemInstruction=dict(parts=[dict(text=SYSTEM + now)]), contents=msgs,
-            generationConfig=dict(temperature=0, maxOutputTokens=MAX_OUT, responseMimeType="application/json", responseSchema=SCHEMA,
-                                  thinkingConfig=dict(thinkingBudget=0)))).encode()
-        req = urllib.request.Request(URL.format(MODEL), body, {"x-goog-api-key": self.key, "content-type": "application/json"})
         if not LIVE_CALLS.acquire(timeout=TIMEOUT_S):
             raise TimeoutError("busy")
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
-                resp = json.loads(r.read())
+            try:
+                raw = self._gemini(msgs, now)
+            except (urllib.error.HTTPError, TimeoutError, urllib.error.URLError):
+                if not self.nv:
+                    raise
+                raw = self._nvidia(msgs, now)                  # Google is overloaded or down: the same sorting by an NVIDIA-hosted model
         finally:
             LIVE_CALLS.release()
-        text = resp["candidates"][0]["content"]["parts"][0]["text"]
-        out = answer(json.loads(text))
+        out = answer(raw)
         if key:
             if len(self.seen) >= 300:
                 self.seen.pop(next(iter(self.seen)))
