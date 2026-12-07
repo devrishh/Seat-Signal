@@ -82,7 +82,7 @@ const IC = {
   map: `<svg viewBox="0 0 24 24"><path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/></svg>`,
   close: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
   eye: `<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`,
-  mic: `<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>`,
+  mic: `<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>`,
   heart: `<svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/></svg>`,
 };
 /* The bus and the metro in 3D: a green non-AC DTC bus, a red AC bus and a Delhi Metro car, modelled in code
@@ -1191,7 +1191,9 @@ function homeMap() {
   insets();
   const wide = () => innerWidth >= 900;
   const m = makeMap(mapEl, { center: DELHI, zoom: 11 });
-  new ResizeObserver(() => alive(m) && m.invalidateSize()).observe(mapEl);   // on wide screens the grid sets its height
+  // The map's box changes after the first paint (late content on wide screens, the phone's address bar): the map stays where it is
+  // and only the dot slides to the new middle. Panning the map to follow it is the jump you saw on the first touch.
+  new ResizeObserver(() => { if (!alive(m)) return; insets(); m.invalidateSize({ pan: false }); placeAim(false, true); }).observe(mapEl);
   // the dot sits in the middle of the map you can see: above the sheet on phones, right of the panel when wide
   mapEl.insertAdjacentHTML("beforeend", `<div class="home-aim">${aimDot()}<span class="ad-tip" id="home-tip" aria-live="polite"></span></div>`);
   const aimEl = $(".home-aim", mapEl), dot = $(".ad", aimEl), tip = $("#home-tip"), go = $("#home-go");
@@ -1200,7 +1202,7 @@ function homeMap() {
   let busClose = null;                                            // a live bus's card: what to undo when it goes
   const unpick = () => { if (pickCard) $("#home-tip")?.classList.remove("hide"); pickCard?.remove(); pickCard = null; walk?.remove(); walk = null; const f = busClose; busClose = null; f?.(); };
   const aimAt = () => m.containerPointToLatLng([ax, ay]);
-  function placeAim(anim) {
+  function placeAim(anim, keep) {            // keep: move the dot only, the map stays still
     const W = mapEl.clientWidth, H = mapEl.clientHeight;
     const nx = W / 2;
     const ny = wide() ? H / 2 : Math.max(barBottom() + PEEK_DOT, (barBottom() + (y || snaps[1])) / 2);   // never so high its name label meets the search
@@ -1208,7 +1210,7 @@ function homeMap() {
     ax = nx; ay = ny;
     aimEl.classList.toggle("settle", !!anim);
     aimEl.style.transform = `translate3d(${ax}px, ${ay}px, 0)`;
-    if (!m || first || (!dx && !dy)) return;
+    if (!m || first || keep || (!dx && !dy)) return;
     sheetPan = true;                               // the map moves with the dot, so the same spot stays under it
     m.panBy([-dx, -dy], anim ? { animate: true, duration: 0.36, easeLinearity: 0.4 } : { animate: false });
     if (!anim) sheetPan = false;
@@ -1217,7 +1219,7 @@ function homeMap() {
   // fully up, the sheet stops short of the search: a strip of map with the place's name just under the search and the dot below it
   const measure = () => { const H = sheet.offsetHeight; snaps = [barBottom() + PEEK_STRIP, Math.round(H * 0.46), Math.max(0, H - head.offsetHeight - 64), H + 8]; };
   const set = (v, anim) => { y = v; sheet.classList.toggle("settle", !!anim); sheet.style.transform = `translate3d(0, ${v}px, 0)`; };
-  function snap(i, anim = true) {
+  function snap(i, anim = true, keep = false) {
     if (i < 2) unpick();                            // the sheet opened over the card: the card goes
     measure(); at = i;
     set(wide() ? 0 : snaps[i], anim && !still());
@@ -1225,7 +1227,7 @@ function homeMap() {
     mapEl.classList.toggle("peek", !wide() && i === 0);              // fully up: just the name and the dot, no map buttons
     body.style.paddingBottom = `calc(${wide() ? 0 : snaps[i]}px + var(--xl))`;
     mapEl.style.setProperty("--hm-cover", `${wide() ? 0 : Math.max(0, mapEl.clientHeight - snaps[i] + 6)}px`);
-    placeAim(anim && !still());
+    placeAim(anim && !still(), keep);
     floats?.later();                                // more or less map showing: lay the vehicles out again
   }
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1274,7 +1276,7 @@ function homeMap() {
     rest() { body.scrollTo({ top: 0 }); snap(1); },
   };
   if (!m) return;
-  const onResize = () => { if (!alive(m)) return removeEventListener("resize", onResize); insets(); snap(at, false); };
+  const onResize = () => { if (!alive(m)) return removeEventListener("resize", onResize); insets(); snap(at, false, true); };
   addEventListener("resize", onResize);
 
   // what's under the dot: a stop close by, or the address there; the search starts from it
@@ -3398,7 +3400,7 @@ function setTheme(t, from) {
 /* ---------- assistant: say where you are going, in Hindi or English, by typing or voice; it fills in the Plan page ---------- */
 const CHAT_IC = {
   chat: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5z"/><path d="M8.5 8.5h7M8.5 11.5h4.5"/></svg>`,
-  send: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l14-7-5 14-2.5-5.5z"/></svg>`,
+  send: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 2.5L10.5 13.5M21.5 2.5l-6.5 19-4.5-8-8-4.5z"/></svg>`,
   x: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
   i: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.2"/></svg>`,
   plus: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
@@ -3496,7 +3498,7 @@ function initChat() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition, hist = [];
   const root = document.createElement("div"); root.id = "chat";
   root.innerHTML = `<button type="button" class="chat-fab" aria-label="Open Saathi, the trip helper" aria-expanded="false" aria-controls="chat-panel">${CHAT_IC.chat}</button>
-    <section class="chat-panel" id="chat-panel" role="dialog" aria-label="Saathi" hidden>
+    <section class="chat-panel glass" id="chat-panel" role="dialog" aria-label="Saathi" hidden>
       <header><span class="chat-title"><b>Saathi</b><small>Your trip helper</small></span>
         <button type="button" class="chat-b chat-add" aria-label="New chat" title="New chat">${CHAT_IC.plus}</button>
         <button type="button" class="chat-b chat-old" aria-label="Past chats" title="Past chats" aria-expanded="false">${CHAT_IC.past}</button>
