@@ -3577,7 +3577,9 @@ function initChat() {
   };
   const follow = (lang, not) => SAA_FOLLOW.filter((f) => f.k !== not).map((f) => pick(f[lang], { intent: "this_trip", lang, ask: f.k, reply: "" })).slice(0, 4);
   const toggle = (open, focus = true) => {
-    panel.hidden = !open; root.classList.toggle("open", open); fab.setAttribute("aria-expanded", open); fab.classList.toggle("on", open);
+    const opening = open && panel.hidden && focus;                  // a tap on the button, not a reload or a switch of chat
+    panel.hidden = !open; root.classList.toggle("open", open);
+    if (opening) { panel.classList.remove("pop"); void panel.offsetWidth; panel.classList.add("pop"); } fab.setAttribute("aria-expanded", open); fab.classList.toggle("on", open);
     mem.open = open; save();
     if (open) {
       if (!log.children.length) { say("bot", "Namaste! I'm Saathi. Tell me where you're going, in Hindi or English."); chips(SAA_TRY); }
