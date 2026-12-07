@@ -3401,6 +3401,9 @@ const CHAT_IC = {
   send: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l14-7-5 14-2.5-5.5z"/></svg>`,
   x: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
   i: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.8v.2"/></svg>`,
+  plus: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
+  past: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.2l2.8 1.8"/></svg>`,
+  trash: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l.8 12h8.4L17 7M10.5 10.5v5.5M13.5 10.5v5.5"/></svg>`,
 };
 const SAA = {
   en: {
@@ -3495,6 +3498,8 @@ function initChat() {
   root.innerHTML = `<button type="button" class="chat-fab" aria-label="Open Saathi, the trip helper" aria-expanded="false" aria-controls="chat-panel">${CHAT_IC.chat}</button>
     <section class="chat-panel" id="chat-panel" role="dialog" aria-label="Saathi" hidden>
       <header><span class="chat-title"><b>Saathi</b><small>Your trip helper</small></span>
+        <button type="button" class="chat-b chat-add" aria-label="New chat" title="New chat">${CHAT_IC.plus}</button>
+        <button type="button" class="chat-b chat-old" aria-label="Past chats" title="Past chats" aria-expanded="false">${CHAT_IC.past}</button>
         <button type="button" class="chat-i" aria-label="What can I ask?" aria-expanded="false">${CHAT_IC.i}</button>
         <button type="button" class="chat-x" aria-label="Close">${CHAT_IC.x}</button></header>
       <div class="chat-info" tabindex="-1" hidden>
@@ -3510,6 +3515,7 @@ function initChat() {
         <p>Saathi only helps with bus and metro trips in Delhi and with this app. It doesn't answer other questions. Its answers come from the same data as the trip page.</p>
         <button type="button" class="chat-new">Start a new chat</button>
       </div>
+      <div class="chat-past" hidden></div>
       <div class="chat-log" aria-live="polite"></div>
       <p class="chat-hint">One question at a time, please.</p>
       <form class="chat-form"><input type="text" class="chat-in" maxlength="500" autocomplete="off" placeholder="Ask in Hindi or English" aria-label="Your message">
@@ -3517,11 +3523,23 @@ function initChat() {
         <button type="submit" class="chat-send" aria-label="Send">${CHAT_IC.send}</button></form>
     </section>`;
   document.body.appendChild(root);
-  const fab = $(".chat-fab", root), panel = $(".chat-panel", root), log = $(".chat-log", root), info = $(".chat-info", root), infoBtn = $(".chat-i", root), input = $(".chat-in", root), mic = $(".chat-mic", root);
-  /* the chat is kept for the visit (all pages, and a reload): what was said, what the helper was told, whether it was open */
-  const keep = (() => { try { return JSON.parse(sessionStorage.getItem("saathi") || "null"); } catch { return null; } })() || {};
-  const mem = { open: !!keep.open, hist: keep.hist || [], log: keep.log || [], chips: keep.chips || null, trip: keep.trip || null };
-  const save = () => { try { sessionStorage.setItem("saathi", JSON.stringify({ ...mem, hist: mem.hist.slice(-8), log: mem.log.slice(-40) })); } catch {} };
+  const past = $(".chat-past", root), pastBtn = $(".chat-old", root), fab = $(".chat-fab", root), panel = $(".chat-panel", root), log = $(".chat-log", root), info = $(".chat-info", root), infoBtn = $(".chat-i", root), input = $(".chat-in", root), mic = $(".chat-mic", root);
+  /* Every chat with a question in it is kept on this device (localStorage), up to 20, newest first, so a reload or a later visit finds them;
+     whether the panel is open is kept for the visit only. shortcut: two tabs open at once overwrite each other's list, one chat store per tab would need a server. */
+  const KEY = "saathi-chats", MAX = 20, copy = (x) => JSON.parse(JSON.stringify(x));
+  const keep = (() => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } })() || {};
+  let chats = (Array.isArray(keep.chats) ? keep.chats : []).filter((c) => c && c.id && Array.isArray(c.log) && Array.isArray(c.hist));
+  const blank = () => ({ id: Date.now().toString(36), ts: Date.now(), title: "", hist: [], log: [], chips: null, trip: null });
+  const mem = { ...copy(chats.find((c) => c.id === keep.cur) || blank()), open: sessionStorage.getItem("saathi-open") === "1" };
+  const save = () => {
+    try {
+      const { open, ...c } = mem;
+      c.hist = c.hist.slice(-8); c.log = c.log.slice(-40); c.title = (c.log.find((m) => m.who === "me")?.text || "").slice(0, 60);
+      if (c.title) { c.ts = Date.now(); chats = [c, ...chats.filter((x) => x.id !== c.id)].slice(0, MAX); }      // a chat nobody has spoken in is not kept
+      localStorage.setItem(KEY, JSON.stringify({ cur: mem.id, chats }));
+      sessionStorage.setItem("saathi-open", open ? "1" : "0");
+    } catch {}
+  };
   hist.push(...mem.hist);
   const scrollEnd = () => { log.scrollTop = log.scrollHeight; };
   /* The trip on the go (both places, how, when), kept so every later question is about it. What is on the Plan page wins, so a
@@ -3567,13 +3585,52 @@ function initChat() {
   mem.log.forEach((m) => add(m.who, m.text, m.cls, m.link));
   if (mem.chips) chips(mem.chips);
   if (mem.open) toggle(true, false);
-  infoBtn.onclick = () => {                               // what can be asked
-    info.hidden = !info.hidden; log.hidden = !info.hidden; infoBtn.setAttribute("aria-expanded", !info.hidden); infoBtn.classList.toggle("on", !info.hidden);
-    if (!info.hidden) info.focus(); else if (!narrow()) input.focus();
+  const show = (v) => {                                   // one view at a time: the talk, what can be asked, or the saved chats
+    info.hidden = v !== "info"; past.hidden = v !== "past"; log.hidden = v !== "log";
+    infoBtn.setAttribute("aria-expanded", v === "info"); infoBtn.classList.toggle("on", v === "info");
+    pastBtn.setAttribute("aria-expanded", v === "past"); pastBtn.classList.toggle("on", v === "past");
+    if (v === "past") renderPast();
   };
-  $(".chat-new", root).onclick = () => {                  // start over
-    mem.hist = []; mem.log = []; mem.chips = null; mem.trip = null; hist.length = 0; log.textContent = ""; save();
-    infoBtn.onclick(); toggle(true);
+  const back = () => { if (!narrow()) input.focus(); };
+  infoBtn.onclick = () => { show(info.hidden ? "info" : "log"); if (!info.hidden) info.focus(); else back(); };
+  pastBtn.onclick = () => { show(past.hidden ? "past" : "log"); if (!past.hidden) past.focus(); else back(); };
+  const loadChat = (c) => {                               // make c the chat on screen (a blank one starts over)
+    Object.assign(mem, copy(c));
+    hist.length = 0; hist.push(...mem.hist); mem.hist = hist;
+    log.textContent = ""; mem.log.forEach((m) => add(m.who, m.text, m.cls, m.link));
+    show("log"); toggle(true);
+    if (mem.chips) chips(mem.chips);
+    scrollEnd(); save();
+  };
+  const newChat = () => { if (!busy) loadChat(blank()); };
+  $(".chat-new", root).onclick = newChat;
+  $(".chat-add", root).onclick = newChat;
+  const arm = (btn, ask, go) => {                         // a delete needs a second tap within 3 seconds
+    if (btn.dataset.sure) return go();
+    const was = btn.innerHTML; btn.dataset.sure = "1"; btn.textContent = ask; btn.classList.add("sure");
+    setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.innerHTML = was; btn.classList.remove("sure"); } }, 3000);
+  };
+  const forget = (keepOnly) => {                          // drop the chats keepOnly says to drop; if the open one goes, start a blank one
+    chats = chats.filter(keepOnly);
+    if (!chats.some((c) => c.id === mem.id)) loadChat(blank()); else save();
+    show("past");
+  };
+  const renderPast = () => {
+    past.textContent = "";
+    const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; };
+    if (!chats.length) { past.append(el("p", "chat-empty", "No saved chats yet. Your chats with Saathi are kept here, on this device.")); return; }
+    chats.forEach((c) => {
+      const row = el("div", "chat-row" + (c.id === mem.id ? " cur" : "")), open = el("button", "chat-open"), del = el("button", "chat-del");
+      open.type = del.type = "button";
+      open.append(el("b", "", c.title), el("small", "", new Date(c.ts).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })));
+      open.onclick = () => { if (!busy) loadChat(c); };
+      del.setAttribute("aria-label", "Delete this chat"); del.innerHTML = CHAT_IC.trash;
+      del.onclick = () => arm(del, "Tap again to delete", () => forget((x) => x.id !== c.id));
+      row.append(open, del); past.append(row);
+    });
+    const all = el("button", "chat-del-all", "Delete all chats"); all.type = "button";
+    all.onclick = () => arm(all, "Tap again to delete all", () => forget(() => false));
+    past.append(all);
   };
   fab.onclick = () => toggle(panel.hidden);
   $(".chat-x", root).onclick = () => { toggle(false); fab.focus(); };
