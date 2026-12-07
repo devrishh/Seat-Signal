@@ -1455,7 +1455,7 @@ async function homePulse(greet) {
         <div class="card rows">${p.busiest.map(metroRow).join("")}</div></div>
       <div><div class="section-title"><h3 class="t-heading">Calmest lines ${when}</h3><a class="link t-small-strong" href="#/routes?mode=metro">See all</a></div>
         <div class="card rows">${p.calmest.map(metroRow).join("")}</div></div>` : `
-      <div><div class="section-title"><h3 class="t-heading">${state.live ? "Busiest right now" : `Busiest at ${clock(state.minute)}`}</h3><a class="link t-small-strong" href="#/crowd">See all</a></div>
+      <div><div class="section-title"><h3 class="t-heading">${state.live ? "Busiest buses right now" : `Busiest buses at ${clock(state.minute)}`}</h3><a class="link t-small-strong" href="#/crowd">See all</a></div>
         <div class="card rows">${p.busiest.slice(0, 4).map((r) => routeRow(r)).join("")}</div></div>
       <div><div class="section-title"><h3 class="t-heading">Better chance of a seat</h3><a class="link t-small-strong" href="#/crowd">See all</a></div>
         <div class="card rows">${p.calmest.slice(0, 4).map((r) => routeRow(r)).join("")}</div></div>`;
@@ -2431,7 +2431,7 @@ async function pageCrowd() {
         <div class="axis t-caption"><span>5 am</span><span>9 am</span><span>1 pm</span><span>5 pm</span><span>9 pm</span></div>
         <div class="lowhigh t-small"><span>Peak <b class="tnum">${clock(toMin(p.peak_time))}</b></span><span>Tap or drag to see any time</span></div><a class="link t-small-strong" href="#/load">See crowding stretch by stretch on a map</a></div></div>
       <div class="two-col">
-        <div><div class="section-title"><h3 class="t-heading">${state.live ? "Busiest right now" : `Busiest at ${clock(state.minute)}`}</h3></div><div class="card rows">${p.busiest.map((r) => routeRow(r)).join("")}</div></div>
+        <div><div class="section-title"><h3 class="t-heading">${state.live ? "Busiest buses right now" : `Busiest buses at ${clock(state.minute)}`}</h3></div><div class="card rows">${p.busiest.map((r) => routeRow(r)).join("")}</div></div>
         <div><div class="section-title"><h3 class="t-heading">Better chance of a seat</h3></div><div class="card rows">${p.calmest.map((r) => routeRow(r)).join("")}</div></div>
       </div>
       <div class="section-title"><h3 class="t-heading">Changing fastest</h3><span class="t-small muted">compared with half an hour earlier</span></div>

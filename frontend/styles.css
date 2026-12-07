@@ -9,6 +9,9 @@
 @font-face { font-family: "Hanken Grotesk"; src: url("/fonts/hanken-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
 @font-face { font-family: "Archivo"; src: url("/fonts/archivo-wdth.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
 
+/* the page is 1120 px wide, 1360 on big screens so the edges are not left empty */
+:root { --page-w: 1120px; }
+@media (min-width: 1500px) { :root { --page-w: 1360px; } }
 :root {
   /* colour */
   --paper: #F1F3F4;            /* kerb concrete: the page */
@@ -93,7 +96,7 @@ h1.t-heading { font-family: var(--sign); font-stretch: 85%; font-size: 24px; lin
 /* ---------- site layout ---------- */
 .site { min-height: 100dvh; display: flex; flex-direction: column; }
 .topbar { position: sticky; top: 0; z-index: 30; background: var(--surface); border-bottom: 1px solid var(--line); padding-top: env(safe-area-inset-top); }
-.topbar-in { max-width: 1120px; margin: 0 auto; height: 64px; display: flex; align-items: center; gap: var(--xl);
+.topbar-in { max-width: var(--page-w); margin: 0 auto; height: 64px; display: flex; align-items: center; gap: var(--xl);
   padding: 0 max(var(--lg), env(safe-area-inset-right)) 0 max(var(--lg), env(safe-area-inset-left)); }
 .brand { display: flex; align-items: center; gap: 10px; font-family: var(--sign); font-stretch: 88%; font-weight: 700; font-size: 20px; line-height: 24px; letter-spacing: -0.3px; flex-shrink: 0; }
 .mark { width: 32px; height: 32px; flex-shrink: 0; }
@@ -115,7 +118,7 @@ h1.t-heading { font-family: var(--sign); font-stretch: 85%; font-size: 24px; lin
 .live-dot.off { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
 .when-tag { font-size: 14px; font-weight: 600; color: var(--ok); }
 .when-tag.off { color: var(--warn); }
-main { flex: 1; width: 100%; max-width: 1120px; margin: 0 auto;
+main { flex: 1; width: 100%; max-width: var(--page-w); margin: 0 auto;
   padding: var(--xl) max(var(--lg), env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) max(var(--lg), env(safe-area-inset-left)); }
 .page > * + * { margin-top: var(--lg); }
 .page-head { display: flex; align-items: flex-start; gap: var(--md); }
@@ -123,7 +126,7 @@ main { flex: 1; width: 100%; max-width: 1120px; margin: 0 auto;
 .page-head p { margin-top: 4px; }
 .crumb { font-size: 14px; color: var(--muted); }
 .site-foot { display: none; border-top: 1px solid var(--line); background: var(--surface); }
-.site-foot div { max-width: 1120px; margin: 0 auto; padding: var(--lg) var(--xl); font-size: 12px; line-height: 16px; color: var(--muted); }
+.site-foot div { max-width: var(--page-w); margin: 0 auto; padding: var(--lg) var(--xl); font-size: 12px; line-height: 16px; color: var(--muted); }
 .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; background: var(--surface); border-top: 1px solid var(--line);
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 60px; padding-top: 8px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--muted); text-decoration: none; }
@@ -468,7 +471,9 @@ input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 
 /* shared page pieces */
 .figure { display: flex; align-items: baseline; gap: var(--sm); margin-top: var(--xs); }
 .figure-sub { display: flex; align-items: center; gap: var(--sm); margin-top: var(--sm); flex-wrap: wrap; }
-.section-title { display: flex; justify-content: space-between; align-items: baseline; gap: var(--md); flex-wrap: wrap; margin-top: var(--xl) !important; }
+.section-title { display: flex; justify-content: space-between; align-items: center; gap: var(--md); flex-wrap: wrap; margin-top: var(--xl) !important; }
+/* the link keeps its 44 px tap area but not its height, so the heading sits next to its card, not a thumb's width above it */
+.section-title > .link { margin-block: -10px; }
 .section-title + .card, .section-title + .tiles { margin-top: var(--md) !important; }
 .label { margin-top: var(--lg) !important; margin-bottom: calc(-1 * var(--sm)); }
 .link { color: var(--brand); min-height: 44px; display: inline-flex; align-items: center; text-decoration: underline; text-decoration-color: var(--link-rule); text-underline-offset: 3px; transition: text-decoration-color 150ms ease; }

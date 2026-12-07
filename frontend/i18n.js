@@ -35,7 +35,7 @@
     "Find a route": "रूट खोजें", "Look up any bus number": "कोई भी बस नंबर देखें", "Stop information": "स्टॉप की जानकारी",
     "Every bus at a stop": "एक स्टॉप की हर बस", "Seats free": "खाली सीटें", "Big routes with room right now": "बड़े रूट जिनमें अभी जगह है",
     "Recent trips": "हाल की यात्राएँ", "Your searches will appear here": "आपकी खोजें यहाँ दिखेंगी", "Trips you searched before": "पहले खोजी गई यात्राएँ",
-    "The data behind every number": "हर आँकड़े के पीछे का डेटा", "Busiest right now": "अभी सबसे ज़्यादा भीड़",
+    "The data behind every number": "हर आँकड़े के पीछे का डेटा", "Busiest right now": "अभी सबसे ज़्यादा भीड़", "Busiest buses right now": "अभी सबसे ज़्यादा भीड़ वाली बसें",
     "See all": "सब देखें", "Better chance of a seat": "सीट मिलने की बेहतर संभावना",
     "Delhi bus crowd index through the day. Use the arrow keys to read any time.": "दिन भर दिल्ली बस भीड़ सूचकांक। कोई भी समय देखने के लिए ऐरो कुंजियाँ दबाएँ।",
     "Crowd index through the day": "दिन भर का भीड़ सूचकांक",
@@ -305,6 +305,7 @@
 
   // sentences with numbers, times and names: [pattern, Hindi]; names and times pass through as they are
   const R = [
+    [/^Busiest buses at (.+)$/, (m) => `${m[1]} पर सबसे ज़्यादा भीड़ वाली बसें`],
     [/^Busiest at (.+) between (.+) and (.+)\.$/, (m) => `${m[1]} पर सबसे व्यस्त, ${m[2]} और ${m[3]} के बीच।`],
     [/^At (\d+:\d\d (?:am|pm))\.$/, (m) => `${m[1]} पर।`],
     [/^About (\d+) people per bus \((over )?(\d+)% of capacity\), an estimate\.$/, (m) => `हर बस में लगभग ${m[1]} लोग (क्षमता का ${m[2] ? "200% से ज़्यादा" : m[3] + "%"}), यह अनुमान है।`],
