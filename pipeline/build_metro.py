@@ -95,6 +95,9 @@ def network():
         return re.sub(r"\s+", " ", n)
     stations = {int(r.stop_id): dict(id=int(r.stop_id), name=clean(r.stop_name), lat=round(float(r.stop_lat), 6),
                                      lon=round(float(r.stop_lon), 6)) for r in st.itertuples()}
+    # the DMRC feed gives Sarojini Nagar (205) Bhikaji Cama Place's (204) coordinates; this is the station's own spot (OpenStreetMap)
+    if 205 in stations and stations[205]["name"] == "Sarojini Nagar" and (stations[205]["lat"], stations[205]["lon"]) == (stations[204]["lat"], stations[204]["lon"]):
+        stations[205].update(lat=28.575817, lon=77.198079)
 
     run = defaultdict(list)                     # (line, u, v) -> running minutes, dwell included at u
     tph = defaultdict(lambda: np.zeros(24))     # (line, u, v) -> trains per hour, weekday timetable

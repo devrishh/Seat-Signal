@@ -1137,6 +1137,9 @@ def metro_options(a, b, minute: float, d: int, eta: dict | None = None, feeder: 
     walk = lambda km, at=ca: reach(km, at)["minutes"]
     near_a = METRO.near(*ca, walk_km, 3)
     near_b = METRO.near(*cb, walk_km, 3)
+    # a place that is a station (within 150 m): that is where the rider means to board or get off, not a neighbour a walk away
+    near_a = near_a[:1] if near_a and near_a[0][1] <= 0.15 else near_a
+    near_b = near_b[:1] if near_b and near_b[0][1] <= 0.15 else near_b
     out = []
 
     def metro_from(sa, sb, t0):

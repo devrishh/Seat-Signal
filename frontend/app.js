@@ -2061,10 +2061,14 @@ async function runPlan(from, to, again = 0) {
     const start = new URLSearchParams(location.hash.split("?")[1] || "").get("start");
     const p = await api(`/api/plan?from=${enc(from)}&to=${enc(to)}&${planQ()}&prefer=${state.prefer}&mode=${planMode}${reachPref() ? `&reach=${reachPref()}` : ""}${!isPlace(from) && myCoords && inDelhi(myCoords) ? `&me=${myCoords.latitude.toFixed(3)},${myCoords.longitude.toFixed(3)}` : ""}${start && isPlace(from) && planMode === "bus" ? `&start=${enc(start)}` : ""}${FEED && planMode === "metro" ? `&feeder=${previewNow() || "any"}` : ""}`);
     if (again && !same()) return;                // the rider has moved on
-    const open = again ? $$(".opt", res).findIndex((c) => c.classList.contains("open")) : -1;
+    const was = again ? $$(".opt", res).map((c) => c.classList.contains("open")) : [];      // the quiet second look keeps each card as the rider left it
     renderPlan(p, from, to);
     wireStarts(p);
-    if (open >= 0) $$(".opt .opt-toggle", res)[open]?.click();
+    $$(".opt", res).forEach((c, i) => {
+      if (again) c.style.animation = "none";                  // no fade-in again: the cards are already there
+      if (was[i] === undefined || was[i] === c.classList.contains("open")) return;
+      c.classList.toggle("open", was[i]); const t = $(".opt-toggle", c); t.textContent = was[i] ? "Hide stops" : "Show stops"; t.setAttribute("aria-expanded", was[i]);
+    });
     if (p.eta_pending && again < 2) setTimeout(() => same() && runPlan(from, to, again + 1), again ? 8000 : 4000);
   } catch (e) { if (!again) res.innerHTML = errorBox(e.message); }
   gos.forEach((b) => { b.disabled = false; b.innerHTML = `${IC[planMode]}<span>${GO_LABEL[planMode]}</span>`; });
